@@ -1,0 +1,49 @@
+import { expect, test } from '@playwright/test';
+
+test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } } });
+
+test('compares direct and delegated spans with the keyboard and commits the reporting tree', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/');
+  await page.getByLabel('Company name').fill('Canopy AI');
+  await page.getByRole('button', { name: 'Start run' }).click();
+  const market = page.getByRole('region', { name: 'Recruiting marketplace' });
+  const candidate = market.getByLabel('Inspect candidate');
+  const manager = await candidate.locator('option').filter({ hasText: /^Frontline manager/ }).getAttribute('value');
+  expect(manager).not.toBeNull();
+  await candidate.selectOption(manager!);
+  const managerName = (await candidate.locator('option:checked').innerText()).split(' · ')[1];
+  await market.getByRole('button', { name: 'Queue hire' }).click();
+
+  const org = page.getByRole('region', { name: 'Organization and leadership', exact: true });
+  const tree = org.getByRole('region', { name: 'Planned reporting tree' });
+  const forecast = org.getByRole('region', { name: 'Q1 leadership forecast' });
+  const span = forecast.getByRole('row', { name: 'CRO direct reports' }).getByRole('cell');
+  const odds = forecast.getByRole('row', { name: 'Eligible deal win odds' }).getByRole('cell');
+  await expect(org.getByText(/6 \/ 5 direct reports.*Over capacity/)).toBeVisible();
+  await tree.screenshot({ path: testInfo.outputPath('01-m5-overloaded-cro.png') });
+
+  await org.getByRole('button', { name: 'Edit reporting for Morgan Emberly' }).press('Enter');
+  const reportsTo = org.getByLabel('Reports to · Morgan Emberly');
+  await page.keyboard.press('Tab');
+  await expect(reportsTo).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(reportsTo).toHaveValue(manager!);
+  await org.getByRole('button', { name: 'Queue reporting change' }).press('Enter');
+  await expect(span).toHaveText(['6 / 5', '5 / 5']);
+  await expect(odds.nth(1)).not.toHaveText(await odds.nth(0).innerText());
+  const team = tree.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Edit reporting for ${managerName}` }) });
+  await expect(team.getByText('Morgan Emberly', { exact: true })).toBeVisible();
+  await org.screenshot({ path: testInfo.outputPath('02-m5-delegation-and-forecast.png') });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await forecast.screenshot({ path: testInfo.outputPath('03-m5-mobile-forecast.png') });
+  await page.getByRole('button', { name: 'Advance quarter' }).click();
+  await expect(page.getByRole('heading', { name: 'Quarter 1 results' })).toBeVisible();
+  await page.reload();
+  await expect(team.getByText('Morgan Emberly', { exact: true })).toBeVisible();
+  const qbr = page.getByRole('region', { name: 'Quarterly business review' });
+  await expect(qbr.getByText(/Leadership: 5 \/ 5 CRO direct reports/)).toBeVisible();
+  await qbr.getByText(/Leadership: 5 \/ 5 CRO direct reports/).screenshot({ path: testInfo.outputPath('04-m5-mobile-leadership-review.png') });
+});

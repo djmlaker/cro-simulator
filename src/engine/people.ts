@@ -1,6 +1,11 @@
+import { assumptions } from './assumptions';
 import type { Assumptions } from './assumptions';
 import { isRecord } from './company';
 import type { Opportunity } from './game';
+import { organization, ramp, repairReporting, reportingError } from './organization';
+import type { ManagerId } from './organization';
+
+export { ramp } from './organization';
 
 export const roles = {
   AE: ['Account executive', 180, 180, 'selling', 3],
@@ -27,12 +32,14 @@ export interface Profile {
 export interface Candidate extends Profile { expectedComp: Compensation; availableThrough: number }
 export interface Employee extends Profile {
   comp: Compensation; hiredQuarter: number; roleStartQuarter: number; territory: Territory | null; morale: number;
+  managerId: ManagerId;
 }
 export type PersonnelAction =
   | { kind: 'hire'; id: number; comp: Compensation }
   | { kind: 'fire'; id: number }
   | { kind: 'promote'; id: number; comp: Compensation }
   | { kind: 'comp'; id: number; comp: Compensation }
+  | { kind: 'report'; id: number; managerId: ManagerId }
   | { kind: 'assign'; id: number; territory: Territory | null };
 
 export const benchmark = (role: Role): Compensation => ({ baseAnnual: roles[role][1] * 100_000, variableAnnual: roles[role][2] * 100_000 });
@@ -44,6 +51,7 @@ const integer = (n: unknown, low: number, high: number): n is number => typeof n
 const rate = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 1;
 const validComp = (comp: unknown): comp is Compensation => isRecord(comp) && integer(comp.baseAnnual, 1, 1_000_000_000) && integer(comp.variableAnnual, 0, 1_000_000_000);
 const territoryValue = (value: unknown): value is Territory | null => value === null || has(territories, value);
+const managerValue = (value: unknown): value is ManagerId => value === 'player' || integer(value, 0, 2199);
 
 const given = ['Avery', 'Emery', 'Jordan', 'Kai', 'Morgan', 'Quinn', 'Rowan', 'Sage', 'Taylor', 'Blair', 'Drew', 'Kit', 'Riley', 'Shay', 'Ellis'];
 const family = ['Ashford', 'Benton', 'Clarke', 'Darrow', 'Emberly', 'Finch', 'Grove', 'Hartwell', 'Ives', 'Jensen', 'Keene', 'Linden', 'Marlow', 'North', 'Vale'];
@@ -83,18 +91,14 @@ export function openingRoster(config: Assumptions): Employee[] {
   return openingRoles.map((role, id) => ({
     ...profile(id, role, () => 0.5), name: `${given[id % given.length]} ${family[id % family.length]}`,
     attributes: { selling: 0.60, technical: 0.75, coaching: 0.65, execution: 0.60, domain: 0.60, resilience: 0.50, potential: 0.60, variability: config.repVariability },
-    comp: benchmark(role), hiredQuarter: 0, roleStartQuarter: 0, territory: 'core', morale: 0.75,
+    comp: benchmark(role), hiredQuarter: 0, roleStartQuarter: 0, territory: 'core', morale: 0.75, managerId: 'player',
   }));
-}
-
-export function ramp(employee: Employee, quarter: number) {
-  if (employee.roleStartQuarter === 0) return 1;
-  return Math.min(1, (quarter - employee.roleStartQuarter + (employee.role === 'AE' ? 1 : 2)) / 4);
 }
 
 export function isPersonnelAction(value: unknown): value is PersonnelAction {
   if (!isRecord(value) || !integer(value.id, 0, 2199)) return false;
   if (value.kind === 'hire' || value.kind === 'promote' || value.kind === 'comp') return validComp(value.comp);
+  if (value.kind === 'report') return managerValue(value.managerId);
   return value.kind === 'fire' || (value.kind === 'assign' && territoryValue(value.territory));
 }
 
@@ -106,7 +110,8 @@ function isProfile(value: unknown): value is Record<string, unknown> {
 
 export function isEmployee(value: unknown, quarter: number): value is Employee {
   return isProfile(value) && validComp(value.comp) && integer(value.hiredQuarter, 0, quarter)
-    && integer(value.roleStartQuarter, value.hiredQuarter, quarter) && rate(value.morale) && territoryValue(value.territory);
+    && integer(value.roleStartQuarter, value.hiredQuarter, quarter) && rate(value.morale)
+    && territoryValue(value.territory) && managerValue(value.managerId);
 }
 
 export function isCandidate(value: unknown, quarter: number): value is Candidate {
@@ -115,11 +120,17 @@ export function isCandidate(value: unknown, quarter: number): value is Candidate
 }
 
 export function preparePersonnel(roster: Employee[], candidates: Candidate[], actions: PersonnelAction[], quarter: number):
-  { employees: Employee[]; fired: Employee[]; transferred: Set<number> } | { error: string } {
+  { employees: Employee[]; fired: Employee[]; transferred: Set<number>; reparented: number } | { error: string } {
   const employees = new Map(roster.map((employee) => [employee.id, employee]));
   const fired: Employee[] = [];
   const transferred = new Set<number>();
   const applied = new Set<string>();
+  let reparented = 0;
+  function repair() {
+    const result = repairReporting([...employees.values()]);
+    reparented += result.reparented;
+    for (const entry of result.employees) employees.set(entry.id, entry);
+  }
   for (const action of actions) {
     if (!isPersonnelAction(action)) return { error: 'Invalid personnel action.' } as const;
     const key = `${action.kind}:${action.id}`;
@@ -132,7 +143,7 @@ export function preparePersonnel(roster: Employee[], candidates: Candidate[], ac
       if (ote(action.comp) < Math.ceil(0.9 * ote(candidate.expectedComp))) return { error: 'Offer at least 90% of expected total compensation.' } as const;
       const { availableThrough: hiredQuarter, expectedComp, ...person } = candidate;
       if (!validComp(expectedComp)) return { error: 'Invalid candidate compensation.' } as const;
-      employees.set(action.id, { ...person, hiredQuarter, roleStartQuarter: quarter, territory: 'core', comp: action.comp, morale: 0.75 });
+      employees.set(action.id, { ...person, hiredQuarter, roleStartQuarter: quarter, territory: 'core', comp: action.comp, morale: 0.75, managerId: 'player' });
       continue;
     }
     if (!employee) return { error: 'This employee is not on the roster.' } as const;
@@ -140,19 +151,25 @@ export function preparePersonnel(roster: Employee[], candidates: Candidate[], ac
       if (employee.hiredQuarter === quarter) return { error: 'Remove the pending hire instead of firing a new hire.' } as const;
       fired.push(employee);
       employees.delete(action.id);
+      repair();
     } else if (action.kind === 'promote') {
       const role = promotion(employee.role);
       if (!role || ote(action.comp) < ote(employee.comp)) return { error: 'This promotion is not available or reduces total pay.' } as const;
       employees.set(action.id, { ...employee, role, comp: action.comp, roleStartQuarter: quarter });
+      repair();
     } else if (action.kind === 'comp') {
       employees.set(action.id, { ...employee, comp: action.comp });
+    } else if (action.kind === 'report') {
+      const error = reportingError(employee, action.managerId, employees);
+      if (error) return { error };
+      employees.set(action.id, { ...employee, managerId: action.managerId });
     } else {
       if (employee.role !== 'AE') return { error: 'Only account executives own territories.' } as const;
       if (employee.territory !== action.territory) transferred.add(action.id);
       employees.set(action.id, { ...employee, territory: action.territory });
     }
   }
-  return { employees: [...employees.values()], fired, transferred };
+  return { employees: [...employees.values()], fired, transferred, reparented };
 }
 
 export const assignedAes = (employees: Employee[]) => employees.filter(({ role, territory }) => role === 'AE' && territory !== null);
@@ -176,7 +193,7 @@ export function assignPipeline(opportunities: Opportunity[], before: Employee[],
   });
 }
 
-export function personnelEffects(employees: Employee[], quarter: number, openingArr: number, config: Assumptions) {
+export function personnelEffects(employees: Employee[], quarter: number, openingArr: number, config: Assumptions = assumptions) {
   const aEs = assignedAes(employees);
   const effect = (role: Role, skill?: Attribute) => employees.filter((employee) => employee.role === role)
     .reduce((sum, employee) => sum + ramp(employee, quarter) * (skill ? employee.attributes[skill] : 1), 0);
@@ -191,14 +208,17 @@ export function personnelEffects(employees: Employee[], quarter: number, opening
 
 export function updatePeople(employees: Employee[], quarter: number, teamAttainment: number | null, individual: Map<number, number>, draw: () => number) {
   const departures: Employee[] = [];
+  const org = organization(employees, quarter);
   const remaining = employees.flatMap((employee) => {
     const attainment = clamp(employee.role === 'AE' ? individual.get(employee.id) ?? 1 : teamAttainment ?? 1, 0, 2);
     const pay = clamp(ote(employee.comp) / ote(benchmark(employee.role)), 0.5, 1.5);
-    const morale = clamp(employee.morale + 0.08 * (attainment - 1) + 0.12 * (pay - 1), 0, 1);
+    const { coaching, overload } = org.coachingFor(employee);
+    const morale = clamp(employee.morale + 0.08 * (attainment - 1) + 0.06 * (coaching - 0.65)
+      - 0.05 * overload + 0.12 * (pay - 1), 0, 1);
     const chance = clamp(0.02 + 0.20 * (0.65 - morale) + 0.10 * (1 - pay) + 0.04 * (0.5 - employee.attributes.resilience), 0.005, 0.35);
     const skill = roles[employee.role][3];
     const attributes = ramp(employee, quarter) >= 1
-      ? { ...employee.attributes, [skill]: Math.min(1, employee.attributes[skill] + 0.02 * employee.attributes.potential * 0.65) }
+      ? { ...employee.attributes, [skill]: Math.min(1, employee.attributes[skill] + 0.02 * employee.attributes.potential * coaching) }
       : employee.attributes;
     const updated = { ...employee, morale, attributes };
     if (draw() < chance) {
@@ -207,5 +227,6 @@ export function updatePeople(employees: Employee[], quarter: number, teamAttainm
     }
     return [updated];
   });
-  return { remaining, departures };
+  const repaired = repairReporting(remaining);
+  return { remaining: repaired.employees, departures, reparented: repaired.reparented };
 }

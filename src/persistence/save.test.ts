@@ -38,13 +38,16 @@ function recruitMidMarket(quarters: number, hiresPerQuarter: number, boostPipeli
 }
 
 describe('local run persistence', () => {
-  it('imports the oversized pretty-printed Q16 backup created by earlier M4 builds', async () => {
-    const save = recruitMidMarket(16, 1, false);
-    const backup = new Blob([JSON.stringify(save, null, 2)]);
+  it('imports a pretty-printed M4 backup above the former 1 MiB cap', async () => {
+    const save = recruitMidMarket(20, 3, true);
+    const raw = JSON.stringify({ ...save, schemaVersion: 4, rulesetVersion: 'm4-na-v1' },
+      (key, value) => ['managerId', 'leadership', 'croReports', 'winProbability'].includes(key) ? undefined : value, 2);
+    const backup = new Blob([raw]);
     expect(backup.size).toBeGreaterThan(1024 * 1024);
     const imported = await readSaveBackup(backup);
     if ('error' in imported) throw new Error(imported.error);
-    expect(imported.save).toEqual(save);
+    expect(imported.save.state.history).toEqual(JSON.parse(raw).state.history);
+    expect(imported.save.state.employees).toEqual(save.state.employees);
   });
 
   it('exports and re-imports a full mid-market run that hires every available AE and funds pipeline every quarter', async () => {
@@ -96,7 +99,7 @@ describe('local run persistence', () => {
     const loaded = decodeSave(JSON.stringify({ schemaVersion: 2, rulesetVersion: 'm2-na-v1', revision: 4, state }));
     if (loaded.kind !== 'ready') throw new Error('Expected an M2 migration');
     const migrated = loaded.save.state;
-    expect(loaded.save).toMatchObject({ schemaVersion: 4, revision: 4 });
+    expect(loaded.save).toMatchObject({ schemaVersion: 5, revision: 4 });
     expect(migrated).toMatchObject({ history: state.history, arr: state.arr, cash: state.cash, rng: state.rng, lastPlan: state.lastPlan });
     for (const { dueQuarter, arr } of state.cohorts) {
       expect(migrated.customers.filter((account) => account.dueQuarter === dueQuarter)
@@ -119,7 +122,7 @@ describe('local run persistence', () => {
     }, (key, value) => ['employees', 'candidates', 'ownerName', 'basePayroll', 'severance', 'headcount'].includes(key) ? undefined : value);
     const loaded = decodeSave(raw);
     if (loaded.kind !== 'ready') throw new Error(loaded.kind === 'invalid' ? loaded.message : 'Expected an M3 migration');
-    expect(loaded.save).toMatchObject({ schemaVersion: 4, rulesetVersion: 'm4-na-v1', revision: 8 });
+    expect(loaded.save).toMatchObject({ schemaVersion: 5, rulesetVersion: 'm5-na-v1', revision: 8 });
     expect(loaded.save.state).toMatchObject({
       customers: played.customers, pendingCollections: played.pendingCollections,
       arr: played.arr, cash: played.cash, rng: { streams: { market, pipeline, deals, retention } },
@@ -129,6 +132,23 @@ describe('local run persistence', () => {
     expect(loaded.save.state.candidates.every(({ availableThrough }) => availableThrough === 2)).toBe(true);
     expect(step(loaded.save.state).lastResult?.review?.paid).toEqual(played.pendingCollections);
     expect(decodeSave(JSON.stringify(loaded.save))).toMatchObject({ kind: 'ready', save: loaded.save });
+  });
+
+  it('migrates an M4 run with its roster, history, and RNG intact without backfilling leadership results', async () => {
+    const save = recruitMidMarket(3, 1, false);
+    const raw = JSON.stringify({ ...save, schemaVersion: 4, rulesetVersion: 'm4-na-v1' },
+      (key, value) => ['managerId', 'leadership', 'croReports', 'winProbability'].includes(key) ? undefined : value);
+    const legacy = JSON.parse(raw).state;
+    const migrated = await readSaveBackup(new Blob([raw]));
+    if ('error' in migrated) throw new Error(migrated.error);
+    expect(migrated.save).toMatchObject({ schemaVersion: 5, rulesetVersion: 'm5-na-v1', revision: save.revision });
+    expect(migrated.save.state).toEqual({ ...legacy, employees: save.state.employees });
+    expect(migrated.save.state.employees.every(({ managerId }) => managerId === 'player')).toBe(true);
+    const resumed = step(migrated.save.state);
+    expect(resumed.history.slice(0, -1)).toEqual(legacy.history);
+    expect(resumed.lastResult?.leadership).toBeDefined();
+    const invalid = { ...resumed, employees: resumed.employees.map((employee, i) => i === 0 ? { ...employee, managerId: employee.id } : employee) };
+    expect(decodeSave(serializeSave(makeSave(invalid, 5))).kind).toBe('invalid');
   });
 
   it('preserves an invalid save and rejects unsupported versions and broken accounting', () => {

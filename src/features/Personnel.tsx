@@ -72,9 +72,10 @@ export function Personnel({ game, actions, projection, onActions, blocked }: Pro
       </dl>}
       {actions.length ? <ul className="staffing-actions">{actions.map((action, index) => {
         const person = [...game.employees, ...game.candidates].find(({ id }) => id === action.id);
-        const labels = { hire: 'Hire', fire: 'Fire', comp: 'Adjust pay', promote: 'Promote', assign: 'Reassign' };
+        const labels = { hire: 'Hire', fire: 'Fire', comp: 'Adjust pay', promote: 'Promote', assign: 'Reassign', report: 'Change reporting' };
         return <li key={`${action.kind}:${action.id}`}>
           <span>{labels[action.kind]} · {person?.name}{action.kind === 'assign' ? ` → ${action.territory ? territories[action.territory] : 'Unassigned'}` : ''}
+            {action.kind === 'report' ? ` → ${action.managerId === 'player' ? 'CRO' : [...game.employees, ...game.candidates].find(({ id }) => id === action.managerId)?.name}` : ''}
             {'comp' in action ? ` · ${dollars(action.comp.baseAnnual + action.comp.variableAnnual)} OTE` : ''}</span>
           <Button variant="subtle" size="compact-xs" disabled={blocked} onClick={() => change(actions.filter((_, item) => item !== index))}
             aria-label={`Remove ${labels[action.kind].toLowerCase()} for ${person?.name}`}>Remove</Button>

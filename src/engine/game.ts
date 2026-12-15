@@ -5,6 +5,7 @@ import type { Company } from './company';
 import { accountsFromCohorts, forecastRenewals, resolveRenewals } from './customers';
 import type { Customer, Invoice, Renewal } from './customers';
 import { settleQuarter } from './finance';
+import { organization } from './organization';
 import { assignPipeline, openingRoster, personnelEffects, preparePersonnel, ramp, recruit, updatePeople } from './people';
 import type { Candidate, Employee, PersonnelAction } from './people';
 import { createDraws, createRng } from './rng';
@@ -42,6 +43,10 @@ export interface QuarterResult extends ReturnType<typeof settleQuarter> {
   personnel?: {
     headcount: number; hired: string[]; fired: string[]; departures: string[];
     csm: number; technical: number; generatedByQuarter: Record<number, number>;
+  };
+  leadership?: {
+    croReports: number; overloadedLeaders: number; aeCoaching: number | null;
+    enablement: number; reparented: number;
   };
   review?: {
     planForecast: Forecast;
@@ -131,9 +136,9 @@ function pipelineIntensity(state: GameState, plan: QuarterPlan, demand: number, 
 }
 
 function winProbability(baseWin: number, repShock: number, demand: number, bonus: number, config: Assumptions,
-  employee: Employee, effects: ReturnType<typeof personnelEffects>, shift = 0) {
+  employee: Employee, effects: ReturnType<typeof personnelEffects>, coaching: number, shift = 0) {
   return clamp(baseWin * repShock + config.demandWinCoefficient * demand + bonus + shift
-    + 0.12 * (employee.attributes.selling - 0.60) + 0.10 * (employee.morale - 0.75)
+    + 0.12 * (employee.attributes.selling - 0.60) + 0.10 * (employee.morale - 0.75) + 0.10 * (coaching - 0.65)
     + 0.08 * (effects.technical - 1) + 0.05 * effects.enablement, 0.05, 0.80);
 }
 
@@ -164,6 +169,7 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
   const inputs = quarterInputs(state, plan, config);
   const { employees, fired, transferred } = personnel;
   const effects = personnelEffects(employees, plan.targetQuarter, state.arr, config);
+  const org = organization(employees, plan.targetQuarter);
   const owners = new Map(effects.aEs.map((employee) => [employee.id, employee]));
   const eligible = assignPipeline(state.opportunities, state.employees, employees).filter((deal) => deal.eligibleQuarter === plan.targetQuarter);
   const sales = salesAssumptions(state.company, config);
@@ -171,10 +177,14 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
   const estimate = (demand: number, winShift: number, churnShift: number) => {
     const credits = new Map<number, number>();
     let expected = 0;
+    let totalWinProbability = 0;
     for (const deal of eligible) {
-      const value = pricedArr(deal, sales.pricing.factor) * winProbability(
-        deal.baseWin ?? sales.openingWin, 1, demand, sales.category.win, config, owners.get(deal.rep)!, effects, winShift,
+      const owner = owners.get(deal.rep)!;
+      const probability = winProbability(
+        deal.baseWin ?? sales.openingWin, 1, demand, sales.category.win, config, owner, effects, org.coachingFor(owner).coaching, winShift,
       );
+      totalWinProbability += probability;
+      const value = pricedArr(deal, sales.pricing.factor) * probability;
       expected += value;
       credits.set(deal.rep, (credits.get(deal.rep) ?? 0) + value);
     }
@@ -186,7 +196,7 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
     const pay = payroll(employees, fired, credits, config);
     const { endArr, endCash, nrr, netBurn } = settleQuarter({ ...inputs, ...retention, newArr, collections, pay }, config);
     return {
-      newArr, endArr, endCash, nrr, netBurn,
+      newArr, endArr, endCash, nrr, netBurn, winProbability: eligible.length ? totalWinProbability / eligible.length : null,
       generated: effects.aEs.reduce((sum, employee) => sum + pipelineIntensity(state, plan, demand, config, employee, effects.pipeline, transferred.has(employee.id)), 0),
     };
   };
@@ -198,6 +208,7 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
     basePayroll: payroll(employees, fired, new Map(), config).base,
     severance: payroll(employees, fired, new Map(), config).severance,
     headcount: employees.length,
+    croReports: org.leaders.get('player')!.children.length,
     low: estimate(-config.demandHalfRange, -0.05, 0.03),
     base: estimate(0, 0, 0),
     high: estimate(config.demandHalfRange, 0.05, -0.03),
@@ -214,6 +225,7 @@ export function advanceQuarter(
   if ('error' in personnel) return { error: personnel.error };
   const { employees, fired, transferred } = personnel;
   const effects = personnelEffects(employees, quarter, state.arr, config);
+  const org = organization(employees, quarter);
   const owners = new Map(effects.aEs.map((employee) => [employee.id, employee]));
   const sales = salesAssumptions(state.company, config);
   const planForecast = project(state, plan, personnel, config);
@@ -258,11 +270,12 @@ export function advanceQuarter(
   for (const deal of eligible) {
     const amount = pricedArr(deal, sales.pricing.factor);
     eligibleArr += amount;
+    const owner = owners.get(deal.rep)!;
     const converted = draw('deals') < winProbability(
-      deal.baseWin ?? sales.openingWin, shocks.get(deal.rep)!, demand, sales.category.win, config, owners.get(deal.rep)!, effects,
+      deal.baseWin ?? sales.openingWin, shocks.get(deal.rep)!, demand, sales.category.win, config, owner, effects, org.coachingFor(owner).coaching,
     );
     const won = converted && state.arr + newArr + amount <= config.tamArr;
-    deals.push({ ...deal, ownerName: owners.get(deal.rep)!.name, won, pricedArr: amount });
+    deals.push({ ...deal, ownerName: owner.name, won, pricedArr: amount });
     if (won) {
       newArr += amount;
       credits.set(deal.rep, (credits.get(deal.rep) ?? 0) + amount);
@@ -289,7 +302,7 @@ export function advanceQuarter(
   const individual = new Map(effects.aEs.map((employee) => [
     employee.id, (credits.get(employee.id) ?? 0) / (config.annualQuota / 4 * ramp(employee, quarter)),
   ]));
-  const { remaining, departures } = updatePeople(employees, quarter, attainment, individual, () => draw('people'));
+  const { remaining, departures, reparented } = updatePeople(employees, quarter, attainment, individual, () => draw('people'));
   const result: QuarterResult = {
     ...financials, quarter, eligibleDeals: eligible.length, closedWon: newCustomers.length,
     pipelineCoverage: quota ? eligibleArr / quota : null,
@@ -300,6 +313,12 @@ export function advanceQuarter(
       headcount: remaining.length, hired: employees.filter(({ hiredQuarter }) => hiredQuarter === quarter).map(({ name }) => name),
       fired: fired.map(({ name }) => name), departures: departures.map(({ name }) => name),
       csm: effects.csm, technical: effects.technical, generatedByQuarter,
+    },
+    leadership: {
+      croReports: org.leaders.get('player')!.children.length,
+      overloadedLeaders: [...org.leaders.values()].filter(({ overload }) => overload > 0).length,
+      aeCoaching: effects.aEs.length ? effects.aEs.reduce((sum, employee) => sum + org.coachingFor(employee).coaching, 0) / effects.aEs.length : null,
+      enablement: effects.enablement, reparented: personnel.reparented + reparented,
     },
   };
   const phase: Phase = result.endCash <= 0 ? 'bankrupt'

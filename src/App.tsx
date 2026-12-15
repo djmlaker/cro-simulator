@@ -12,6 +12,7 @@ import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
 import { dollars, percent } from './features/format';
 import { Qbr } from './features/Qbr';
 import { Personnel } from './features/Personnel';
+import { Organization } from './features/Organization';
 import { Setup } from './features/Setup';
 import { commitSave, loadSave, makeSave, readSaveBackup, serializeSave } from './persistence/save';
 import type { LoadedSave, SaveEnvelope } from './persistence/save';
@@ -226,7 +227,7 @@ export function App() {
                   />
                 </div>
                 <ForecastComparison baseline={baseline} paid={paid} boost={boost} />
-                <Text size="sm" mb="sm"><a href="#personnel-title">Recruiting and personnel</a> · {actions.length} queued</Text>
+                <Text size="sm" mb="sm"><a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {actions.length} queued</Text>
                 <Button color="teal" disabled={!!pending} onClick={advance}>Advance quarter</Button>
               </>
             ) : game.phase !== 'playing' && <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}
@@ -240,6 +241,7 @@ export function App() {
         </section>
         <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={actions}
           projection={(boost ? paid : baseline) ?? null} onActions={setActions} blocked={!!pending} />
+        <Organization key={`${game.gameId}:${quarter}:org`} game={game} plan={plan!} blocked={!!pending} onActions={setActions} />
         <div className="workspace-grid review-grid" key={game.gameId}>
           <Customers game={game} />
           <Qbr history={game.history} />
