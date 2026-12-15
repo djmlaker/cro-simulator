@@ -4,10 +4,12 @@ test('compares plans, funds a turn and plays until the new pipeline can close', 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'The race to $100M ARR' })).toBeVisible();
+  await page.getByLabel('Company name').fill('Northstar AI');
+  await page.getByRole('button', { name: 'Start run' }).click();
   await expect(page.getByText('Annual recurring revenue', { exact: true }).locator('..')).toContainText('$5M');
   await expect(page.getByText('Cash on hand', { exact: true }).locator('..')).toContainText('$20M');
   await expect(page.getByText('Seed 2025')).toBeVisible();
-  const comparison = page.getByRole('table');
+  const comparison = page.getByRole('table', { name: 'Forecast scenarios' });
   await expect(comparison.getByRole('row', { name: /new opportunities/i })).toHaveText(/18\.2.*23\.7/);
   await expect(comparison.getByRole('row', { name: /campaign cost/i })).toContainText('$250,000');
   await expect(page.getByText(/selected plan: no spend/i)).toBeVisible();
@@ -41,6 +43,8 @@ test('compares plans, funds a turn and plays until the new pipeline can close', 
 test('funds and advances on a narrow viewport without page overflow', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  await page.getByLabel('Company name').fill('Northstar AI');
+  await page.getByRole('button', { name: 'Start run' }).click();
   const decision = page.getByRole('switch', { name: /fund pipeline boost/i });
   await page.locator('label').filter({ has: decision }).click();
   await expect(decision).toBeChecked();
