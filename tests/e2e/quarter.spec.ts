@@ -43,6 +43,18 @@ test('compares plans, funds a turn and plays until the new pipeline can close', 
 test('funds and advances on a narrow viewport without page overflow', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  for (const label of ['Pricing model', 'Focus type']) {
+    const fits = await page.getByLabel(label).evaluate((element) => {
+      if (!(element instanceof HTMLSelectElement)) return false;
+      const styles = getComputedStyle(element);
+      const context = document.createElement('canvas').getContext('2d')!;
+      context.font = `${styles.fontWeight} ${styles.fontSize} ${styles.fontFamily}`;
+      const available = element.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight);
+      return available >= context.measureText(element.selectedOptions[0].text).width;
+    });
+    expect(fits, `${label} selection fits without clipping`).toBe(true);
+  }
+  await page.screenshot({ path: testInfo.outputPath('04-mobile-setup-labels.png'), fullPage: true });
   await page.getByLabel('Company name').fill('Northstar AI');
   await page.getByRole('button', { name: 'Start run' }).click();
   const decision = page.getByRole('switch', { name: /fund pipeline boost/i });
