@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { referencePlan, runReference } from '../../src/engine/balance.test-helper';
+import type { Strategy } from '../../src/engine/balance.test-helper';
+import { eventCopy } from '../../src/engine/events';
 import { advanceQuarter } from '../../src/engine/game';
 import type { GameState } from '../../src/engine/game';
 import { dollars } from '../../src/features/format';
@@ -13,14 +15,32 @@ async function resume(page: Page, state: GameState) {
   await page.goto('/');
 }
 
-const boardResponse = (page: Page, respond: boolean) =>
-  page.getByRole('group', { name: 'Board pressure' }).getByRole('radio').nth(respond ? 1 : 0);
+async function queueReferenceActions(page: Page, state: GameState, strategy: Strategy) {
+  const plan = referencePlan(state, strategy);
+  for (const action of plan.actions ?? []) {
+    if (action.kind === 'hire') {
+      await page.getByLabel('Inspect candidate').selectOption(String(action.id));
+      await page.getByRole('button', { name: 'Queue hire' }).click();
+    } else if (action.kind === 'report') {
+      const employee = page.getByTestId(`org-employee-${action.id}`);
+      await employee.getByRole('button', { name: /Edit reporting for/ }).click();
+      await employee.getByLabel(/Reports to ·/).selectOption(String(action.managerId));
+      await employee.getByRole('button', { name: 'Queue reporting change' }).click();
+    } else {
+      throw new Error(`Unexpected action in the browser fixture: ${action.kind}`);
+    }
+  }
+  if (state.pendingEvent && plan.eventChoice) {
+    const names = eventCopy[state.pendingEvent.kind];
+    await page.getByRole('radio', { name: names[plan.eventChoice.optionId === 'respond' ? 1 : 2] }).press('Space');
+  }
+}
 
 test.use({ video: 'on' });
 
 test('finishes the reference win on desktop, retains the scorecard after reload and guards restart', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const state = runReference(2025, 'scale', 19);
+  const state = runReference(1000, 'scale', 19);
   const plan = referencePlan(state, 'scale');
   const final = advanceQuarter(state, plan);
   if ('error' in final) throw new Error(final.error);
@@ -28,13 +48,10 @@ test('finishes the reference win on desktop, retains the scorecard after reload 
   await expect(page.getByText(/\$100M ARR reached early/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Quarter 20 of 20' })).toBeVisible();
   const advance = page.getByRole('button', { name: 'Advance quarter' });
-  await expect(advance).toBeDisabled();
-  for (const action of plan.actions ?? []) {
-    expect(action.kind).toBe('hire');
-    await page.getByLabel('Inspect candidate').selectOption(String(action.id));
-    await page.getByRole('button', { name: 'Queue hire' }).click();
-  }
-  await boardResponse(page, true).press('Space');
+  const cash = page.getByRole('table', { name: 'Forecast scenarios' }).getByRole('row', { name: 'Closing cash' }).getByRole('cell');
+  const beforeHiring = await cash.textContent();
+  await queueReferenceActions(page, state, 'scale');
+  await expect(cash).not.toHaveText(beforeHiring!);
   await advance.press('Enter');
   const title = page.getByRole('heading', { name: 'Final scorecard' });
   const score = page.getByRole('region', { name: 'Final scorecard' });
@@ -42,8 +59,9 @@ test('finishes the reference win on desktop, retains the scorecard after reload 
   await expect(score.getByText('Target reached', { exact: true })).toBeVisible();
   await expect(score.getByText('ARR vs. $100M target').locator('..')).toContainText(dollars(final.state.arr));
   await expect(score.getByText('Closing cash').locator('..')).toContainText(dollars(final.state.cash));
-  const funded = final.state.history.find(({ financing }) => financing)!.financing!;
-  await expect(score.getByText('Financing raised').locator('..')).toContainText(`1 round · ${dollars(funded)}`);
+  await expect(score.getByText('Financing raised').locator('..')).toContainText('3 rounds · $55M');
+  await expect(page.getByRole('region', { name: 'ARR and cash bridges' })
+    .getByRole('row', { name: 'New-customer acquisition' })).toBeVisible();
   await expect(advance).toHaveCount(0);
   await score.screenshot({ path: testInfo.outputPath('01-final-scorecard.png') });
   await page.getByRole('region', { name: 'Operating metrics' }).screenshot({ path: testInfo.outputPath('02-executive-dashboard.png') });
@@ -77,29 +95,24 @@ test.describe('mobile career', () => {
     const plan = referencePlan(state, 'retain');
     const final = advanceQuarter(state, plan);
     if ('error' in final) throw new Error(final.error);
-    await resume(page, runReference(2025, 'retain', 17));
-    const accept = page.getByRole('radio', { name: 'Accept financing' });
-    await page.getByRole('radio', { name: 'Decline financing' }).press('Space');
+    const productQuarter = runReference(2025, 'retain', 17);
+    await resume(page, productQuarter);
+    await queueReferenceActions(page, productQuarter, 'retain');
+    const defer = page.getByRole('radio', { name: 'Defer release' });
     await page.keyboard.press('ArrowDown');
-    await expect(accept).toBeChecked();
+    await expect(page.getByRole('radio', { name: /Accelerate release/ })).toBeChecked();
+    await page.keyboard.press('ArrowUp');
+    await expect(defer).toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-    const funding = page.getByRole('region', { name: 'Quarter 18 of 20' });
-    await expect(funding.getByRole('row', { name: 'Financing cash' }).getByRole('cell')).toHaveText(['$0', '$25M']);
-    await funding.screenshot({ path: testInfo.outputPath('03-mobile-decision.png') });
+    const operatingPlan = page.getByRole('region', { name: 'Quarter 18 of 20' });
+    await expect(operatingPlan.getByRole('row', { name: 'Event cost' }).getByRole('cell')).toHaveText(['$0', '$500,000']);
+    await expect(operatingPlan.getByRole('row', { name: 'New-customer acquisition' })).toBeVisible();
+    await operatingPlan.screenshot({ path: testInfo.outputPath('03-mobile-decision.png') });
     const advance = page.getByRole('button', { name: 'Advance quarter' });
     await advance.press('Enter');
     for (const prefix of [18, 19]) {
       await expect(page.getByRole('heading', { name: `Quarter ${prefix + 1} of 20` })).toBeFocused();
-      const nextPlan = referencePlan(runReference(2025, 'retain', prefix), 'retain');
-      for (const action of nextPlan.actions ?? []) {
-        expect(action.kind).toBe('hire');
-        await page.getByLabel('Inspect candidate').selectOption(String(action.id));
-        await page.getByRole('button', { name: 'Queue hire' }).click();
-      }
-      if (nextPlan.eventChoice) {
-        await boardResponse(page, true).press('Space');
-        await expect(page.getByText(/no next quarter for a pipeline penalty/)).toBeVisible();
-      }
+      await queueReferenceActions(page, runReference(2025, 'retain', prefix), 'retain');
       await advance.press('Enter');
     }
     const score = page.getByRole('region', { name: 'Final scorecard' });
@@ -111,9 +124,9 @@ test.describe('mobile career', () => {
 });
 
 test('ends a cash-starved run immediately and reloads the bankruptcy result', async ({ page }) => {
-  await resume(page, runReference(222, 'exit-sales', 18));
-  await expect(page.getByRole('heading', { name: 'Quarter 19 of 20' })).toBeVisible();
-  await boardResponse(page, false).press('Space');
+  await resume(page, runReference(222, 'exit-sales', 12));
+  await expect(page.getByRole('heading', { name: 'Quarter 13 of 20' })).toBeVisible();
+  await page.getByRole('radio', { name: 'Decline financing' }).press('Space');
   await page.getByRole('button', { name: 'Advance quarter' }).click();
   const score = page.getByRole('region', { name: 'Final scorecard' });
   await expect(score.getByText('Run ended in bankruptcy')).toBeVisible();

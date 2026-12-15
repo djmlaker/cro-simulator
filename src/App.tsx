@@ -38,6 +38,7 @@ function ForecastComparison({ options, selected }: { options: { label: string; p
     ['New opportunities', (preview) => count(preview.base.generated)],
     ['Average win odds', (preview) => preview.base.winProbability === null ? '—' : percent(preview.base.winProbability)],
     ['Closing ARR', (preview) => dollars(preview.base.endArr)],
+    ['New-customer acquisition', (preview) => dollars(preview.base.acquisition)],
     ['Net burn', (preview) => dollars(preview.base.netBurn)],
     ['Closing cash', (preview) => dollars(preview.base.endCash)],
   ];

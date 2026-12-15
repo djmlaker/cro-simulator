@@ -51,7 +51,7 @@ export function Organization({ game, plan, blocked, onActions }: {
     return <ul className="org-branches">{leader.children.map((employee) => {
       const team = org.leaders.get(employee.id);
       return <li key={employee.id}>
-        <div className="org-node">
+        <div className="org-node" data-testid={`org-employee-${employee.id}`}>
           <div><strong>{employee.name}</strong><Text size="xs" c="var(--muted)">{roles[employee.role][0]} · {percent(employee.morale)} morale</Text></div>
           {playing && !blocked && <Button size="compact-xs" variant="subtle" color="teal" aria-label={`Edit reporting for ${employee.name}`}
             aria-pressed={selected?.id === employee.id} onClick={() => { select(employee.id); setMessage(''); }}>Edit reporting</Button>}

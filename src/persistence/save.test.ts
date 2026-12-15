@@ -1,5 +1,5 @@
 import { declineEvent } from '../engine/eventPlan.test-helper';
-import { legacyFixture } from './legacyFixture.test-helper';
+import { legacyFixture, preBalanceCosts } from './legacyFixture.test-helper';
 import { describe, expect, it, vi } from 'vitest';
 import { assumptions, demoSeed } from '../engine/assumptions';
 import { defaultCompany } from '../engine/company';
@@ -23,10 +23,11 @@ function memoryStorage(initial?: string) {
   };
 }
 
-const legacyConfig = { ...assumptions, strategicEvents: false };
+const m7Config = { ...assumptions, ...preBalanceCosts, version: 'm7-events-v1' };
+const legacyConfig = { ...m7Config, strategicEvents: false };
 
 function recruitMidMarket(quarters: number, hiresPerQuarter: number, boostPipeline: boolean) {
-  const config = boostPipeline ? legacyConfig : assumptions;
+  const config = boostPipeline ? legacyConfig : m7Config;
   let state = createGame(demoSeed, config, { ...defaultCompany, focus: { kind: 'segment', segment: 'midmarket' } });
   for (let quarter = 1; quarter <= quarters; quarter++) {
     const hires = state.candidates.filter(({ role }) => role === 'AE').slice(0, hiresPerQuarter);
@@ -126,7 +127,7 @@ describe('local run persistence', () => {
     }, (key, value) => ['hubs', 'regions', 'hubSetup', 'hubUpkeep', 'employees', 'candidates', 'ownerName', 'basePayroll', 'severance', 'headcount'].includes(key) ? undefined : value);
     const loaded = decodeSave(raw);
     if (loaded.kind !== 'ready') throw new Error(loaded.kind === 'invalid' ? loaded.message : 'Expected an M3 migration');
-    expect(loaded.save).toMatchObject({ schemaVersion: 7, rulesetVersion: 'm7-events-v1', revision: 8 });
+    expect(loaded.save).toMatchObject({ schemaVersion: 7, rulesetVersion: 'm8-economy-v1', revision: 8 });
     expect(loaded.save.state).toMatchObject({
       customers: played.customers, pendingCollections: played.pendingCollections,
       arr: played.arr, cash: played.cash, rng: { streams: { market, pipeline, deals, retention } },
@@ -147,7 +148,7 @@ describe('local run persistence', () => {
     if ('error' in migrated) throw new Error(migrated.error);
     expect(migrated.migrationNotice).toContain('leadership spans now affect coaching and morale');
     expect(migrated.migrationNotice).toContain(`over capacity (${save.state.employees.length} direct reports; span 5)`);
-    expect(migrated.save).toMatchObject({ schemaVersion: 7, rulesetVersion: 'm7-events-v1', revision: save.revision });
+    expect(migrated.save).toMatchObject({ schemaVersion: 7, rulesetVersion: 'm8-economy-v1', revision: save.revision });
     expect(migrated.save.state).toEqual({ ...legacy, hubs: save.state.hubs, employees: save.state.employees,
       pendingEvent: expect.anything(), rng: { ...legacy.rng, streams: { ...legacy.rng.streams, events: expect.any(Number) } } });
     expect(migrated.save.state.employees.every(({ managerId }) => managerId === 'player')).toBe(true);
@@ -205,6 +206,25 @@ describe('local run persistence', () => {
     const loaded = decodeSave(serializeSave(makeSave(state, save.revision)));
     if (loaded.kind !== 'ready') throw new Error('Expected a restored Q20 save');
     expect(loaded.save.state).toEqual({ ...state, pendingEvent: null });
+  });
+
+  it('loads an M7 run without repricing its ledgers or changing its next event and RNG', () => {
+    const opening = createGame(demoSeed, m7Config);
+    const prior = advanceQuarter(opening, { gameId: opening.gameId, targetQuarter: 1, ...declineEvent(opening.pendingEvent) }, m7Config);
+    if ('error' in prior) throw new Error(prior.error);
+    const raw = JSON.stringify({ ...makeSave(prior.state, 2), rulesetVersion: m7Config.version },
+      (key, value) => key === 'acquisition' ? undefined : value);
+    const loaded = decodeSave(raw);
+    if (loaded.kind !== 'ready') throw new Error('Expected to restore the M7 save');
+    expect(loaded.migrationNotice).toContain('Past quarters are unchanged');
+    expect(loaded.save.state).toEqual(JSON.parse(raw).state);
+    const next = step(loaded.save.state);
+    expect(next.lastResult!.openingCash).toBe(prior.state.cash);
+    expect(next.lastResult!.newArr).toBeGreaterThan(0);
+    expect(next.lastResult!.ledger).toContainEqual({
+      ledger: 'cash', source: 'acquisition', cents: -Math.round(next.lastResult!.newArr * 0.65),
+    });
+    expect(decodeSave(serializeSave(makeSave(next, 3)))).toMatchObject({ kind: 'ready' });
   });
 
   it('preserves an invalid save and rejects unsupported versions and broken accounting', () => {

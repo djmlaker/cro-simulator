@@ -6,9 +6,9 @@ import { advanceQuarter } from './game';
 
 describe('release balance on unmodified opening states', () => {
   it.each([
-    [2025, 'scale', 'won', 20],
+    [1000, 'scale', 'won', 20],
     [2025, 'retain', 'missed-target', 20],
-    [222, 'exit-sales', 'bankrupt', 19],
+    [222, 'exit-sales', 'bankrupt', 13],
   ] as const)('replays seed %i with %s through %s and preserves the terminal save', (seed, strategy, phase, quarter) => {
     const state = runReference(seed, strategy);
     expect(state.phase).toBe(phase);
@@ -24,29 +24,30 @@ describe('release balance on unmodified opening states', () => {
       const state = runReference(seed, strategy);
       const trailing = state.history.slice(-4);
       const burn = state.lastResult!.netBurn;
+      const runway = (cash: number, netBurn: number) => cash <= 0 ? 0 : netBurn > 0 ? cash / netBurn : Infinity;
       return {
         seed, strategy, phase: state.phase, quarter: state.completedQuarter, arr: state.arr,
         cash: state.cash, cashLow: Math.min(...state.history.map(({ endCash }) => endCash)),
         growth: state.arr / trailing[0].openingArr - 1,
         nrr: trailing.reduce((product, { nrr }) => product * (nrr ?? 1), 1),
-        runway: burn > 0 ? Math.max(0, state.cash) / burn : null,
+        runway: runway(state.cash, burn),
+        minRunway: Math.min(...state.history.map(({ endCash, netBurn }) => runway(endCash, netBurn))),
+        minConfidence: Math.min(...state.history.map(({ review }) => review!.confidence)),
+        rescued: state.history.some(({ endCash, financing }) => Boolean(financing && endCash <= financing)),
       };
     }));
-    for (const seed of seeds) {
-      const [scale, retain] = batch.filter((run) => run.seed === seed);
-      expect(scale.arr).toBeGreaterThanOrEqual(assumptions.targetArr);
-      expect(scale.phase).toBe('won');
-      expect(retain.phase).toBe('missed-target');
-      expect(retain.nrr - scale.nrr).toBeGreaterThan(0.05);
-      expect(retain.cashLow).toBeGreaterThan(scale.cashLow);
-      expect(scale.runway).toBeNull();
-      expect(retain.runway).toBeNull();
-      expect(scale.growth).toBeGreaterThan(0);
-      expect(retain.growth).toBeGreaterThan(0);
-    }
-    const exits = batch.filter(({ strategy }) => strategy === 'exit-sales');
-    expect(exits.filter(({ phase }) => phase === 'bankrupt')).toHaveLength(3);
-    expect(exits.every(({ runway }) => runway !== null && runway < 2)).toBe(true);
+    const scale = batch.filter(({ strategy }) => strategy === 'scale');
+    const retain = batch.filter(({ strategy }) => strategy === 'retain');
+    expect(scale.filter(({ phase }) => phase === 'won')).toHaveLength(3);
+    expect(scale.filter(({ phase }) => phase === 'bankrupt')).toHaveLength(3);
+    expect(scale.some(({ phase, rescued, minRunway }) => phase === 'won' && rescued && minRunway < 1)).toBe(true);
+    expect(retain.filter(({ phase }) => phase === 'won')).toHaveLength(1);
+    expect(retain.filter(({ phase }) => phase === 'missed-target')).toHaveLength(5);
+    expect(retain.every((run, index) => run.minRunway > scale[index].minRunway && run.nrr > scale[index].nrr)).toBe(true);
+    expect(batch.filter(({ phase }) => phase === 'won').every(({ arr, cash }) =>
+      arr >= assumptions.targetArr && cash > 0 && cash < 5_000_000_000)).toBe(true);
+    expect(batch.filter(({ strategy }) => strategy === 'exit-sales').every(({ phase, runway }) =>
+      phase === 'bankrupt' && runway === 0)).toBe(true);
     if (process.env.CRO_BALANCE_REPORT) console.table(batch);
   });
 });

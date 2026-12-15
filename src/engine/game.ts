@@ -4,7 +4,7 @@ import { defaultCompany, salesAssumptions, segments } from './company';
 import type { Company } from './company';
 import { accountsFromCohorts, assignCustomerSuccess, customerName, forecastRenewals, resolveRenewals } from './customers';
 import type { Customer, Invoice, Renewal } from './customers';
-import { settleQuarter } from './finance';
+import { acquisitionCost, settleQuarter } from './finance';
 import { confidenceOf, resolveEvent, selectEvent } from './events';
 import type { EventChoice, EventOutcome, Initiative, StrategicEvent } from './events';
 import { organization, repairReporting } from './organization';
@@ -298,7 +298,8 @@ function project(state: GameState, plan: QuarterPlan, { personnel, hubs, team, o
     const pay = payroll(employees, fired, credits, config);
     const { endArr, endCash, nrr, netBurn } = settleQuarter({ ...inputs, ...retention, newArr, collections, pay }, config);
     return {
-      newArr, endArr, endCash, nrr, netBurn, winProbability: eligible.length ? totalWinProbability / eligible.length : null,
+      newArr, acquisition: acquisitionCost(newArr, config), endArr, endCash, nrr, netBurn,
+      winProbability: eligible.length ? totalWinProbability / eligible.length : null,
       generated: event.pipeline * team.aEs.reduce((sum, employee) => {
         const region = coverageRegion(employee);
         return sum + pipelineIntensity(state, plan, demand, config, employee, team.effects[region].pipeline, transferred.has(employee.id), team.arr[region]);

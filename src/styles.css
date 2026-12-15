@@ -169,7 +169,7 @@ body {
 .scorecard small { font-size: inherit; }
 
 @media (max-width: 47.99em) {
-  .workspace-grid { grid-template-columns: 1fr; }
+  .workspace-grid { grid-template-columns: minmax(0, 1fr); }
   .setup-fields { grid-template-columns: minmax(0, 1fr); }
   .workspace { padding-block: 1.5rem; }
   .stats { grid-template-columns: 1fr 1fr; }

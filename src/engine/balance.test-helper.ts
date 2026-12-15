@@ -1,4 +1,5 @@
 import { assumptions } from './assumptions';
+import type { Assumptions } from './assumptions';
 import { defaultCompany } from './company';
 import { eventId } from './events';
 import { advanceQuarter, createGame, forecast } from './game';
@@ -9,15 +10,15 @@ import type { Employee, Role } from './people';
 export const strategies = ['scale', 'retain', 'exit-sales'] as const;
 export type Strategy = typeof strategies[number];
 
-export function referenceGame(seed: number, strategy: Strategy) {
-  return createGame(seed, assumptions, {
+export function referenceGame(seed: number, strategy: Strategy, config: Assumptions = assumptions) {
+  return createGame(seed, config, {
     ...defaultCompany,
-    ...(strategy === 'scale' && { pricing: 'platform' as const }),
+    ...(strategy !== 'exit-sales' && { pricing: 'platform' as const }),
     ...(strategy === 'retain' && { category: 'vertical-copilot' as const }),
   });
 }
 
-export function referencePlan(state: GameState, strategy: Strategy): QuarterPlan {
+export function referencePlan(state: GameState, strategy: Strategy, config: Assumptions = assumptions): QuarterPlan {
   const targetQuarter = state.completedQuarter + 1;
   const actions: NonNullable<QuarterPlan['actions']> = [];
   const plan: QuarterPlan = { gameId: state.gameId, targetQuarter, actions };
@@ -43,7 +44,7 @@ export function referencePlan(state: GameState, strategy: Strategy): QuarterPlan
     }
   }
   const scale = strategy === 'scale';
-  if (targetQuarter <= (scale ? 17 : 16)) hire('AE', scale ? 16 : 5, scale ? 2 : 1);
+  if (targetQuarter <= 17) hire('AE', scale ? 16 : 17, scale ? 2 : 1);
   const reps = roster.filter(({ role }) => role === 'AE');
   hire('SE', Math.ceil(reps.length / 4), 1);
   hire('CSM', Math.min(scale ? 8 : 9, Math.ceil(state.arr / 500_000_000)), 2);
@@ -53,6 +54,7 @@ export function referencePlan(state: GameState, strategy: Strategy): QuarterPlan
     hire('Marketing', 3, 1);
     hire('RevOps', 2, 1);
   } else {
+    hire('SDR', 1, 1);
     hire('FDE', Math.min(3, Math.ceil(state.arr / 1_000_000_000)), 1);
   }
   hire('FrontlineManager', Math.ceil(reps.length / 6), 1);
@@ -64,17 +66,17 @@ export function referencePlan(state: GameState, strategy: Strategy): QuarterPlan
     actions.push({ kind: 'report', id: rep.id, managerId: manager.id });
     rep.managerId = manager.id;
   }
-  if (plan.eventChoice?.optionId === 'respond' && !forecast(state, plan)) {
+  if (plan.eventChoice?.optionId === 'respond' && !forecast(state, plan, config)) {
     plan.eventChoice = { ...plan.eventChoice, optionId: 'decline' };
   }
   return plan;
 }
 
-export function runReference(seed: number, strategy: Strategy, through = assumptions.horizon) {
-  let state = referenceGame(seed, strategy);
+export function runReference(seed: number, strategy: Strategy, through = assumptions.horizon, config: Assumptions = assumptions) {
+  let state = referenceGame(seed, strategy, config);
   while (state.phase === 'playing' && state.completedQuarter < through) {
-    const plan = referencePlan(state, strategy);
-    const next = advanceQuarter(state, plan);
+    const plan = referencePlan(state, strategy, config);
+    const next = advanceQuarter(state, plan, config);
     if ('error' in next) throw new Error(`${strategy} seed ${seed}, Q${plan.targetQuarter}: ${next.error}`);
     state = next.state;
   }

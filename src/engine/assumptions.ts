@@ -1,7 +1,7 @@
 const dollars = (amount: number) => amount * 100;
 
 export const assumptions = {
-  version: 'm7-events-v1',
+  version: 'm8-economy-v1',
   horizon: 20,
   targetArr: dollars(100_000_000),
   openingArr: dollars(5_000_000),
@@ -28,7 +28,8 @@ export const assumptions = {
   annualAeVariable: dollars(180_000),
   annualSupportVariable: dollars(65_000),
   benefitLoad: 0.22,
-  deliveryRate: 0.15,
+  deliveryRate: 0.62,
+  acquisitionRate: 0.65,
   coreCost: dollars(2_000_000),
   growthTarget: 0.10,
   burnTarget: dollars(2_000_000),

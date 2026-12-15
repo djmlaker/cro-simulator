@@ -40,7 +40,7 @@ const integer = (value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): value 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const signed = (value: unknown): value is number => integer(value, Number.MIN_SAFE_INTEGER);
 const list = (value: unknown): value is unknown[] => Array.isArray(value);
-const operatingSources = ['base', 'commission', 'support', 'delivery', 'core', 'campaign', 'severance', 'hub-setup', 'hub-upkeep', 'event'];
+const operatingSources = ['base', 'commission', 'support', 'delivery', 'acquisition', 'core', 'campaign', 'severance', 'hub-setup', 'hub-upkeep', 'event'];
 const cashSources = ['collection', 'financing', ...operatingSources];
 const employeeName = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 100;
 const fraction = (value: unknown) => finite(value) && value >= 0 && value <= 1;
@@ -85,6 +85,7 @@ function validReview(value: unknown, quarter: number, bookings: number, collecti
   if (!['low', 'base', 'high'].every((key) => {
     const scenario = planForecast[key];
     return isRecord(scenario) && integer(scenario.newArr) && integer(scenario.endArr)
+      && (scenario.acquisition === undefined || integer(scenario.acquisition))
       && signed(scenario.endCash) && signed(scenario.netBurn) && finite(scenario.generated)
       && (scenario.nrr === null || finite(scenario.nrr));
   })) return false;
@@ -364,6 +365,7 @@ export function decodeSave(raw: string): LoadedSave {
   const fromM4 = value.schemaVersion === 4 && value.rulesetVersion === 'm4-na-v1';
   const fromM5 = value.schemaVersion === 5 && value.rulesetVersion === 'm5-na-v1';
   const fromM6 = value.schemaVersion === 6 && value.rulesetVersion === 'm6-global-v1';
+  const fromM7 = value.schemaVersion === schemaVersion && value.rulesetVersion === 'm7-events-v1';
   const legacy = value.schemaVersion !== schemaVersion;
   let candidate: Record<string, unknown> | null = value;
   if (!Object.hasOwn(value, 'schemaVersion') && typeof value.gameId === 'string' && value.gameId.startsWith(`${legacyRuleset}:`)) {
@@ -379,7 +381,7 @@ export function decodeSave(raw: string): LoadedSave {
       isRecord(employee) ? { ...employee, managerId: 'player' } : employee) } };
   } else if ((fromM5 || fromM6) && isRecord(value.state)) {
     candidate = value;
-  } else if (value.schemaVersion !== schemaVersion || value.rulesetVersion !== rulesetVersion) {
+  } else if (!fromM7 && (value.schemaVersion !== schemaVersion || value.rulesetVersion !== rulesetVersion)) {
     return invalid('This save uses an unsupported schema or ruleset.');
   }
   if (candidate && legacy && !fromM6 && isRecord(candidate.state)) {
@@ -413,6 +415,8 @@ export function decodeSave(raw: string): LoadedSave {
     migrationNotice: 'M5 save upgraded: global expansion is available. Previous quarters have no regional breakdown.' };
   if (fromM6) return { kind: 'ready', raw, save: makeSave(state, revision),
     migrationNotice: 'M6 save upgraded: strategic events and financing are available from the next quarter. Past quarters are unchanged.' };
+  if (fromM7 && state.phase === 'playing') return { kind: 'ready', raw, save: makeSave(state, revision),
+    migrationNotice: 'M7 save upgraded: from the next quarter, higher delivery and new-customer acquisition costs apply. Past quarters are unchanged. Review your cash forecast before advancing.' };
   return { kind: 'ready', raw, save: makeSave(state, revision) };
 }
 

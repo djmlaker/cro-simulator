@@ -3,8 +3,10 @@ import { defaultCompany } from '../engine/company';
 import { advanceQuarter, createGame } from '../engine/game';
 import { createDraws } from '../engine/rng';
 
+export const preBalanceCosts = { deliveryRate: 0.15, acquisitionRate: 0 };
+
 export function legacyFixture(quarter: number, pricing = defaultCompany.pricing) {
-  const config = { ...assumptions, strategicEvents: false };
+  const config = { ...assumptions, ...preBalanceCosts, strategicEvents: false };
   let state = createGame(demoSeed, config, { ...defaultCompany, pricing }, `m1-na-v1:${demoSeed}`);
   while (state.completedQuarter < quarter) {
     const { state: rng, draw } = createDraws(state.rng);
