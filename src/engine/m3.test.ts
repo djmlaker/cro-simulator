@@ -21,7 +21,7 @@ it('resolves the documented Q1 from controlled deal and renewal draws and preser
   expect(opening.customers).toHaveLength(20);
   expect(result).toMatchObject({
     newArr: 75_000_000, endArr: 552_500_000, nrr: 0.955, grr: 0.945, renewalBookings: 102_500_000,
-    collections: 177_500_000, netBurn: 82_563_750, endCash: 1_917_436_250, generated: 18,
+    collections: 177_500_000, netBurn: 196_232_500, endCash: 1_803_767_500, generated: 18,
     review: { planForecast: preview, goals: { arr: 550_000_000, burn: 200_000_000, retention: 0.97 }, confidence: 70 },
   });
   expect(result.review!.renewals.map(({ outcome }) => outcome)).toEqual(['flat', 'flat', 'expanded', 'contracted', 'churned']);

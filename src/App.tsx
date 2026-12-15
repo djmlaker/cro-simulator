@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Container, Group, Paper, Text, Title } from '@mantine/core';
 import { assumptions } from './engine/assumptions';
 import { categories, focusLabel, pricingModels } from './engine/company';
 import type { Company } from './engine/company';
 import { dashboardHistory } from './engine/dashboard';
 import { advanceQuarter, boardGoals, createGame, forecast } from './engine/game';
-import type { Forecast, Phase, QuarterResult } from './engine/game';
+import type { Forecast, QuarterResult } from './engine/game';
 import type { PersonnelAction } from './engine/people';
 import { preparePersonnel, territoryRegion } from './engine/people';
 import type { Region } from './engine/regions';
@@ -13,6 +13,7 @@ import { prepareHubs } from './engine/regions';
 import { Customers } from './features/Customers';
 import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
 import { Expansion } from './features/Expansion';
+import { FinalScorecard } from './features/FinalScorecard';
 import { confidenceOf, departingEmployeeId, eventCopy, eventId } from './engine/events';
 import type { EventChoice } from './engine/events';
 import { customerName } from './engine/customers';
@@ -37,6 +38,7 @@ function ForecastComparison({ options, selected }: { options: { label: string; p
     ['New opportunities', (preview) => count(preview.base.generated)],
     ['Average win odds', (preview) => preview.base.winProbability === null ? '—' : percent(preview.base.winProbability)],
     ['Closing ARR', (preview) => dollars(preview.base.endArr)],
+    ['New-customer acquisition', (preview) => dollars(preview.base.acquisition)],
     ['Net burn', (preview) => dollars(preview.base.netBurn)],
     ['Closing cash', (preview) => dollars(preview.base.endCash)],
   ];
@@ -94,12 +96,6 @@ function QuarterClose({ result }: { result: QuarterResult | null }) {
   );
 }
 
-const outcomes: Record<Exclude<Phase, 'playing'>, string> = {
-  won: 'Target reached. You finished at $100M ARR or more.',
-  'missed-target': 'Run complete. You stayed solvent but finished below $100M ARR.',
-  bankrupt: 'Run ended. Cash reached zero or less.',
-};
-
 export function App() {
   const [loaded, setLoaded] = useState<LoadedSave>(() => loadSave(browserStorage));
   const [setup, setSetup] = useState(false);
@@ -143,6 +139,15 @@ export function App() {
   const funding = game?.history.filter(({ financing }) => Boolean(financing)) ?? [];
   const rows = game ? dashboardHistory(game) : null;
   const showSetup = setup || !game;
+  const earlyTarget = game?.history.find(({ quarter, endArr }) => quarter < assumptions.horizon && endArr >= assumptions.targetArr);
+  const view = showSetup ? 'setup' : `${game.gameId}:${game.completedQuarter}`;
+  const priorView = useRef(view);
+  const focusId = showSetup ? 'setup-title' : game.phase === 'playing' ? 'plan-title' : 'scorecard-title';
+  useEffect(() => {
+    if (priorView.current === view) return;
+    priorView.current = view;
+    document.getElementById(focusId)?.focus();
+  }, [view, focusId]);
 
   function actionsForDeparture(queued: PersonnelAction[], departing: number | null) {
     return queued.filter((action) => !reportsToDeparting(action, departing));
@@ -226,6 +231,7 @@ export function App() {
 
   return (
     <>
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <header className="top">
         <Container size="lg" className="top-inner">
           <Text fw={800} className="brand">CRO<span>SIM</span></Text>
@@ -246,7 +252,7 @@ export function App() {
           }} />
         </Container>
       </header>
-      <Container component="main" size="lg" className="workspace">
+      <Container component="main" id="main-content" tabIndex={-1} size="lg" className="workspace">
         {loaded.kind === 'invalid' || loaded.kind === 'unavailable' ? (
           <Alert className="save-message" color="orange" title={loaded.kind === 'invalid' ? 'Existing save could not be loaded' : 'Save unavailable'}>
             {loaded.message} {loaded.kind === 'invalid' && 'Export it for recovery, import a valid file, or explicitly replace it with a new run.'}
@@ -273,47 +279,47 @@ export function App() {
           <Text c="var(--muted)">
             {categories[game.company.category].label} · {pricingModels[game.company.pricing].label} · {focusLabel(game.company.focus)} focus
           </Text>
+          {earlyTarget && <Badge mt="xs" color="teal" variant="light">$100M ARR reached early · {period(earlyTarget.quarter)}</Badge>}
         </div>
 
         <DashboardMetrics row={rows[rows.length - 1]} primary />
+        <FinalScorecard game={game} row={rows[rows.length - 1]} />
 
-        <div className="workspace-grid">
-          <Paper component="section" withBorder className="surface plan" aria-labelledby="plan-title">
+        <div className={game.phase === 'playing' ? 'workspace-grid' : undefined}>
+          {game.phase === 'playing' && <Paper component="section" withBorder className="surface plan" aria-labelledby="plan-title">
             <Group justify="space-between" align="flex-start">
               <div>
                 <Text className="eyebrow">OPERATING PLAN</Text>
-                <Title id="plan-title" order={2}>{game.phase === 'playing' ? `Quarter ${quarter} of ${assumptions.horizon}` : 'Final outcome'}</Title>
+                <Title id="plan-title" order={2} tabIndex={-1}>Quarter {quarter} of {assumptions.horizon}</Title>
               </div>
-              {game.phase === 'playing' && <Badge variant="light" color="teal">{turnLabel(quarter)}</Badge>}
+              <Badge variant="light" color="teal">{turnLabel(quarter)}</Badge>
             </Group>
-            {game.phase === 'playing' ? (
-              <>
-                <Text size="sm" c="var(--muted)" mt="sm">
-                  Board confidence: {confidenceOf(game)}/100. Board targets: grow ARR by 10% to at least {dollars(boardGoals(game.arr).arr)} and burn no more than {dollars(boardGoals(game.arr).burn)}.
-                </Text>
-                {event && copy ? <fieldset className="decision" disabled={!!pending}>
-                  <legend>{copy[0]}{event.kind === 'fundraising' && ` · ${dollars(event.amount)}`}</legend>
-                  <Text size="sm">Target: {target}</Text>
-                  <div><label><input type="radio" name="event" checked={response === 'decline'} disabled={!decline}
-                    onChange={() => setResponse('decline')} /> {copy[2]}</label>
-                    <Text size="sm" c="var(--muted)">{copy[4]}{event.kind === 'attrition' && ' Queued reporting changes to this employee are ignored while this response is selected.'}</Text></div>
-                  <div><label><input type="radio" name="event" checked={response === 'respond'} disabled={!respond}
-                    onChange={() => setResponse('respond')} /> {copy[1]}{copy[5] > 0 && ` · ${dollars(copy[5])}`}</label>
-                    <Text size="sm" c="var(--muted)">{copy[3]}{!respond && ' Unavailable with the current plan.'}</Text></div>
-                </fieldset> : <Text size="sm" my="sm">No strategic event this quarter.</Text>}
-                {funding.length > 0 && <Text size="sm" my="sm">
-                  Last financing: {dollars(funding.at(-1)!.financing!)} in {period(funding.at(-1)!.quarter)}.
-                  {' '}{quarter - funding.at(-1)!.quarter < 6 ? 'Financing cooldown is active.' : 'Financing cooldown has ended.'}
-                </Text>}
-                <ForecastComparison options={copy ? [{ label: copy[2], preview: decline }, { label: copy[1], preview: respond }]
-                  : [{ label: 'Current plan', preview: decline }]} selected={selected} />
-                <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {effectiveActions.length + openHubs.length} queued</Text>
-                {needsResponse && <Text id="event-response-required" size="sm" mb="xs">Choose a response to the strategic event before advancing.</Text>}
-                <Button color="teal" disabled={!!pending || !selected} aria-describedby={needsResponse ? 'event-response-required' : undefined}
-                  onClick={advance}>Advance quarter</Button>
-              </>
-            ) : <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}
-          </Paper>
+            <Text size="sm" c="var(--muted)" mt="sm">
+              Board confidence: {confidenceOf(game)}/100. Board targets: grow ARR by 10% to at least {dollars(boardGoals(game.arr).arr)} and burn no more than {dollars(boardGoals(game.arr).burn)}.
+            </Text>
+            {event && copy ? <fieldset className="decision" disabled={!!pending}>
+              <legend>{copy[0]}{event.kind === 'fundraising' && ` · ${dollars(event.amount)}`}</legend>
+              <Text size="sm">Target: {target}</Text>
+              <div><label><input type="radio" name="event" checked={response === 'decline'} disabled={!decline}
+                onChange={() => setResponse('decline')} /> {copy[2]}</label>
+                <Text size="sm" c="var(--muted)">{copy[4]}{event.kind === 'attrition' && ' Queued reporting changes to this employee are ignored while this response is selected.'}</Text></div>
+              <div><label><input type="radio" name="event" checked={response === 'respond'} disabled={!respond}
+                onChange={() => setResponse('respond')} /> {copy[1]}{copy[5] > 0 && ` · ${dollars(copy[5])}`}</label>
+                <Text size="sm" c="var(--muted)">{event.kind === 'board' && quarter === assumptions.horizon
+                  ? '+5 board confidence at close. There is no next quarter for a pipeline penalty.'
+                  : copy[3]}{!respond && ' Unavailable with the current plan.'}</Text></div>
+            </fieldset> : <Text size="sm" my="sm">No strategic event this quarter.</Text>}
+            {funding.length > 0 && <Text size="sm" my="sm">
+              Last financing: {dollars(funding.at(-1)!.financing!)} in {period(funding.at(-1)!.quarter)}.
+              {' '}{quarter - funding.at(-1)!.quarter < 6 ? 'Financing cooldown is active.' : 'Financing cooldown has ended.'}
+            </Text>}
+            <ForecastComparison options={copy ? [{ label: copy[2], preview: decline }, { label: copy[1], preview: respond }]
+              : [{ label: 'Current plan', preview: decline }]} selected={selected} />
+            <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {effectiveActions.length + openHubs.length} queued</Text>
+            {needsResponse && <Text id="event-response-required" size="sm" mb="xs">Choose a response to the strategic event before advancing.</Text>}
+            <Button color="teal" disabled={!!pending || !selected} aria-describedby={needsResponse ? 'event-response-required' : undefined}
+              onClick={advance}>Advance quarter</Button>
+          </Paper>}
           <QuarterClose result={game.lastResult} />
         </div>
         <section className="metrics-section" aria-labelledby="metrics-title">

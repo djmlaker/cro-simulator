@@ -1,19 +1,19 @@
 import { declineEvent } from '../engine/eventPlan.test-helper';
 import { expect, it } from 'vitest';
-import { demoSeed } from '../engine/assumptions';
+import { assumptions, demoSeed } from '../engine/assumptions';
 import { dashboardHistory } from '../engine/dashboard';
 import { advanceQuarter, createGame } from '../engine/game';
 import type { GameState } from '../engine/game';
 import { historyGapNote } from '../features/format';
 import { decodeSave } from './save';
-import { legacyFixture } from './legacyFixture.test-helper';
+import { legacyFixture, preBalanceCosts } from './legacyFixture.test-helper';
 
-function play(initial: GameState, count: number) {
+function play(initial: GameState, count: number, config = assumptions) {
   let state = initial;
   for (let index = 0; index < count; index++) {
     const turn = advanceQuarter(state, {
       gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false, ...declineEvent(state.pendingEvent),
-    });
+    }, config);
     if ('error' in turn) throw new Error(turn.error);
     state = turn.state;
   }
@@ -56,7 +56,7 @@ it('uses recorded flat M2 retention with the first M3 result instead of annualiz
   const raw = JSON.stringify({ schemaVersion: 2, rulesetVersion: 'm2-na-v1', revision: 4, state: legacyFixture(3) });
   const loaded = decodeSave(raw);
   if (loaded.kind !== 'ready') throw new Error('Expected a migrated M2 state');
-  const resumed = play(loaded.save.state, 1);
+  const resumed = play(loaded.save.state, 1, { ...assumptions, ...preBalanceCosts });
   expect(resumed.history.map(({ nrr }) => nrr)).toEqual([1, 1, 1, 0.974040827426249]);
   const rows = dashboardHistory(resumed);
   expect(rows[3].nrr).toBeNull();

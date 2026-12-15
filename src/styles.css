@@ -14,6 +14,16 @@ body {
 }
 
 .top { border-bottom: 1px solid var(--border); }
+.skip-link {
+  position: fixed;
+  inset: .5rem auto auto .5rem;
+  z-index: 5;
+  padding: .6rem .85rem;
+  background: var(--shell);
+  color: var(--accent);
+}
+.skip-link:not(:focus) { clip-path: inset(50%); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .top-inner {
   min-height: 4rem;
   display: flex;
@@ -93,8 +103,19 @@ body {
 }
 .actuals > div { border-top: 1px solid var(--border); padding-top: .55rem; }
 .actuals dd { margin: .25rem 0 0; font-size: 1.1rem; font-weight: 700; }
-.close-note, .outcome { color: var(--accent); }
-.empty, .outcome { margin-top: .85rem; }
+.close-note { color: var(--accent); }
+.empty { margin-top: .85rem; }
+.quick-start { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
+.quick-start ol { font-size: .875rem; color: var(--muted); padding-inline-start: 1.25rem; }
+.quick-start li + li { margin-top: .45rem; }
+.final-scorecard { margin-block: 1rem; }
+.final-scorecard .actuals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .65rem 1rem;
+  margin-block: 1rem;
+}
+.final-scorecard .actuals > div { border-top: 1px solid var(--border); padding-block: .5rem; }
 .footnote { margin-top: 1.25rem; }
 
 .save-actions { justify-content: flex-end; }
@@ -148,7 +169,7 @@ body {
 .scorecard small { font-size: inherit; }
 
 @media (max-width: 47.99em) {
-  .workspace-grid { grid-template-columns: 1fr; }
+  .workspace-grid { grid-template-columns: minmax(0, 1fr); }
   .setup-fields { grid-template-columns: minmax(0, 1fr); }
   .workspace { padding-block: 1.5rem; }
   .stats { grid-template-columns: 1fr 1fr; }

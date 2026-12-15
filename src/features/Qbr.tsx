@@ -37,11 +37,13 @@ function Review({ result, openingConfidence }: { result: QuarterResult; openingC
   const { expansion, contraction, churn } = retentionMovements(ledger);
   const setup = result.regions?.reduce((sum, row) => sum + row.setup, 0) ?? 0;
   const upkeep = result.regions?.reduce((sum, row) => sum + row.upkeep, 0) ?? 0;
+  const acquisition = -(ledger.find(({ ledger, source }) => ledger === 'cash' && source === 'acquisition')?.cents ?? 0);
   const bookRows: [string, number | null][] = [
     ['Opening ARR', result.openingArr], ['New ARR', result.newArr], ['Expansion', review ? expansion : null],
     ['Contraction', review ? -contraction : null], ['Churn', review ? -churn : null], ['Closing ARR', result.endArr],
     ['Opening cash', result.openingCash], ['Invoice collections', result.collections],
-    ['Operating outflows', -(result.outflows - setup - upkeep - (eventCost ?? 0))],
+    ['Operating outflows', -(result.outflows - setup - upkeep - acquisition - (eventCost ?? 0))],
+    ...(acquisition ? [['New-customer acquisition', -acquisition]] as [string, number][] : []),
     ...(result.regions ? [['Hub setup', -setup], ['Hub upkeep', -upkeep]] as [string, number][] : []),
     ...(eventCost ? [['Strategic event cost', -eventCost]] as [string, number][] : []),
     ...(financing !== undefined ? [['Financing cash', financing]] as [string, number][] : []),

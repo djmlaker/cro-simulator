@@ -3,12 +3,14 @@ import type { Assumptions } from './assumptions';
 export type LedgerEntry =
   | { ledger: 'booking'; source: 'new' | 'renewal'; cents: number }
   | { ledger: 'arr'; source: 'new' | 'expansion' | 'contraction' | 'churn'; cents: number }
-  | { ledger: 'cash'; source: 'collection' | 'base' | 'commission' | 'support' | 'delivery' | 'core' | 'campaign' | 'severance' | 'hub-setup' | 'hub-upkeep' | 'event' | 'financing'; cents: number };
+  | { ledger: 'cash'; source: 'collection' | 'base' | 'commission' | 'support' | 'delivery' | 'acquisition' | 'core' | 'campaign' | 'severance' | 'hub-setup' | 'hub-upkeep' | 'event' | 'financing'; cents: number };
 
 export function retentionMovements(ledger: LedgerEntry[]) {
   const movement = (source: string) => ledger.find((entry) => entry.ledger === 'arr' && entry.source === source)?.cents ?? 0;
   return { expansion: movement('expansion'), contraction: Math.abs(movement('contraction')), churn: Math.abs(movement('churn')) };
 }
+
+export const acquisitionCost = (newArr: number, config: Assumptions) => Math.round(newArr * config.acquisitionRate);
 
 interface QuarterInput {
   openingArr: number;
@@ -41,7 +43,8 @@ export function settleQuarter(input: QuarterInput, config: Assumptions) {
   const severance = input.pay?.severance ?? 0;
   const support = Math.round((input.pay?.supportAnnual ?? config.annualSupportVariable * load) / 4 * Math.min(1, Math.max(0, growth / config.growthTarget)));
   const delivery = Math.round(endArr / 4 * config.deliveryRate);
-  const outflows = base + commission + support + delivery + config.coreCost + campaignCost + severance + hubSetup + hubUpkeep + eventCost;
+  const acquisition = acquisitionCost(newArr, config);
+  const outflows = base + commission + support + delivery + acquisition + config.coreCost + campaignCost + severance + hubSetup + hubUpkeep + eventCost;
   const netBurn = outflows - collections;
   const endCash = openingCash - netBurn + financing;
   const postings: LedgerEntry[] = [
@@ -56,6 +59,7 @@ export function settleQuarter(input: QuarterInput, config: Assumptions) {
     { ledger: 'cash', source: 'commission', cents: -commission },
     { ledger: 'cash', source: 'support', cents: -support },
     { ledger: 'cash', source: 'delivery', cents: -delivery },
+    { ledger: 'cash', source: 'acquisition', cents: -acquisition },
     { ledger: 'cash', source: 'core', cents: -config.coreCost },
     { ledger: 'cash', source: 'campaign', cents: -campaignCost },
     { ledger: 'cash', source: 'severance', cents: -severance },

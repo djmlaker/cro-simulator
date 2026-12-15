@@ -33,7 +33,7 @@ export function Setup({ onStart, onCancel, blocked }: {
   };
   const focusKind = draft.focusKind as FocusKind;
   const focusHint = focusKind === 'geographic' && draft.focusValue !== 'NA'
-    ? 'Your opening NA pipeline is outside this focus. Overseas hubs unlock in M6.'
+    ? 'Your opening pipeline is in North America. EMEA unlocks after Q1 and APAC after Q2.'
     : focusKind === 'segment' ? 'Sets the segment for newly qualified deals. The opening team and pipeline stay enterprise.'
       : 'Matching markets get more pipeline; you still start in North America.';
 
@@ -46,7 +46,7 @@ export function Setup({ onStart, onCancel, blocked }: {
       </div>
       <div className="workspace-grid setup-grid">
         <Paper component="section" withBorder className="surface plan" aria-labelledby="setup-title">
-          <Title id="setup-title" order={2}>Create your company</Title>
+          <Title id="setup-title" order={2} tabIndex={-1}>Create your company</Title>
           <form className="setup-form" noValidate onSubmit={(event) => {
             event.preventDefault();
             const result = validateSetup(draft);
@@ -93,6 +93,15 @@ export function Setup({ onStart, onCancel, blocked }: {
             <Text size="sm" c="var(--muted)">{billing[draft.pricing as Company['pricing']]}</Text>
             <Text size="sm" c="var(--muted)">{focusHint}</Text>
           </div>
+          <section className="quick-start" aria-labelledby="quick-start-title">
+            <Title id="quick-start-title" order={3} size="h4">How to play</Title>
+            <ol>
+              <li>Compare event responses and their impact on ARR and cash. Pick a response if an event is pending.</li>
+              <li>Queue hires or reporting changes, then check the updated forecast. New hires need time to ramp.</li>
+              <li>Advance and read the quarterly business review to see what drove the result.</li>
+            </ol>
+            <Text size="sm">Win by closing Q20 with at least $100M ARR and positive cash. If cash hits zero at a quarter close, the run ends.</Text>
+          </section>
         </Paper>
       </div>
     </>

@@ -96,8 +96,9 @@ describe('seeded quarter loop', () => {
       expect(advanceQuarter(state, planFor(state), config)).toHaveProperty('error');
       return state;
     };
-    expect(run({ ...assumptions, targetArr: 1 }).phase).toBe('won');
-    expect(run(assumptions).phase).toBe('missed-target');
+    const solventConfig = { ...assumptions, openingCash: 10 * assumptions.openingCash };
+    expect(run({ ...solventConfig, targetArr: 1 }).phase).toBe('won');
+    expect(run(solventConfig).phase).toBe('missed-target');
   });
 
   it('ends immediately at zero cash, even at target ARR', () => {
@@ -140,10 +141,11 @@ describe('ledger separation', () => {
     expect(result).toMatchObject({
       endArr: 552_500_000, growth: 0.105, nrr: 0.955, grr: 0.945,
       newBookings: 75_000_000, renewalBookings: 102_500_000,
-      bookings: 177_500_000, collections: 177_500_000, netBurn: 82_563_750,
-      endCash: 1_917_436_250,
+      bookings: 177_500_000, collections: 177_500_000, netBurn: 196_232_500,
+      endCash: 1_803_767_500,
     });
     expect(result.ledger).toContainEqual({ ledger: 'arr', source: 'churn', cents: -25_000_000 });
+    expect(result.ledger).toContainEqual({ ledger: 'cash', source: 'acquisition', cents: -48_750_000 });
     expect(result.ledger.filter(({ source }) => source === 'collection')).toHaveLength(1);
   });
 });
