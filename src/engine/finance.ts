@@ -14,6 +14,7 @@ interface QuarterInput {
   contraction: number;
   churn: number;
   campaignCost: number;
+  collections?: number;
 }
 
 export function settleQuarter(input: QuarterInput, config: Assumptions) {
@@ -22,7 +23,8 @@ export function settleQuarter(input: QuarterInput, config: Assumptions) {
   const endArr = openingArr + newArr + expansion - contraction - churn;
   const growth = openingArr === 0 ? 0 : (endArr - openingArr) / openingArr;
   const load = 1 + config.benefitLoad;
-  const collections = newArr + renewalArr;
+  const bookings = newArr + renewalArr;
+  const collections = input.collections ?? bookings;
   const base = Math.round(config.annualPayrollBase / 4 * load);
   const commission = Math.round(newArr * config.annualAeVariable / config.annualQuota * load);
   const support = Math.round(config.annualSupportVariable / 4 * Math.min(1, Math.max(0, growth / config.growthTarget)) * load);
@@ -47,7 +49,7 @@ export function settleQuarter(input: QuarterInput, config: Assumptions) {
   ];
   return {
     openingArr, openingCash, endArr, endCash, newArr, growth,
-    newBookings: newArr, renewalBookings: renewalArr, bookings: collections,
+    newBookings: newArr, renewalBookings: renewalArr, bookings,
     collections, netBurn, outflows,
     nrr: openingArr === 0 ? null : (openingArr + expansion - contraction - churn) / openingArr,
     grr: openingArr === 0 ? null : (openingArr - contraction - churn) / openingArr,

@@ -2,7 +2,9 @@
 
 A browser strategy game about running the revenue organization of a venture-backed AI software company. Grow from $5M to $100M ARR over five years without running out of cash.
 
-**Status: M1 — Seeded quarter loop.** Play a fixed North American enterprise scenario (seed 2025). Compare the forecast with or without a paid pipeline boost, advance quarters and review the actuals. New pipeline takes two quarters to become eligible to close. M1 uses flat renewals and resets on reload.
+**Status: M2 — Setup, dashboard and saves.** Name your company, choose an AI category, pricing and sales focus, and play a 20-quarter run from the fixed North American opening. The dashboard compares results over time; your current run saves to this browser. Export a JSON backup or import it into another browser.
+
+The run still uses flat renewals; customer adoption, expansion and churn arrive in M3. Foreign hubs are not available yet, so choosing EMEA or APAC reduces the initial North American pipeline fit. A migrated M1 state retains its latest available result, but earlier quarter-by-quarter history cannot be recovered.
 
 ## Run locally
 
@@ -23,7 +25,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright saves desktop and mobile screenshots under `test-results/`.
+Playwright saves desktop/mobile screenshots and an M2 browser recording under `test-results/`.
 
 ## Approved plan
 

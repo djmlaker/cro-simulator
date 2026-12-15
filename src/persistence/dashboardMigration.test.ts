@@ -1,0 +1,61 @@
+import { expect, it } from 'vitest';
+import { demoSeed } from '../engine/assumptions';
+import { dashboardHistory } from '../engine/dashboard';
+import { advanceQuarter, createGame } from '../engine/game';
+import type { GameState } from '../engine/game';
+import { historyGapNote } from '../features/format';
+import { decodeSave } from './save';
+
+function play(initial: GameState, count: number) {
+  let state = initial;
+  for (let index = 0; index < count; index++) {
+    const turn = advanceQuarter(state, {
+      gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false,
+    });
+    if ('error' in turn) throw new Error(turn.error);
+    state = turn.state;
+  }
+  return state;
+}
+
+function migrateM1(state: GameState) {
+  const { gameId, phase, completedQuarter, arr, cash, rng, nextId, opportunities, cohorts, lastResult } = state;
+  const raw = JSON.stringify({ gameId, phase, completedQuarter, arr, cash, rng, nextId, opportunities, cohorts, lastResult });
+  const loaded = decodeSave(raw);
+  if (loaded.kind !== 'ready') throw new Error('Expected a migrated M1 state');
+  return loaded.save.state;
+}
+
+it('recovers the prior-year close from the first retained opening when enough quarters are known', () => {
+  const q5 = play(createGame(demoSeed), 5);
+  const fullQ8 = play(q5, 3);
+  const migratedQ8 = play(migrateM1(q5), 3);
+  const history = dashboardHistory(migratedQ8);
+
+  expect(history.map(({ quarter }) => quarter)).toEqual([0, 5, 6, 7, 8]);
+  expect(history.find(({ quarter }) => quarter === 7)?.growthYear).toBeNull();
+  expect(history.at(-1)?.growthYear).toBeCloseTo(fullQ8.arr / q5.lastResult!.openingArr - 1);
+  expect(history.at(-1)?.valuation).toBe(dashboardHistory(fullQ8).at(-1)?.valuation);
+});
+
+it('uses available net burn and net new ARR before the migrated history has four quarters', () => {
+  const migratedQ5 = migrateM1(play(createGame(demoSeed), 5));
+  const result = migratedQ5.history[0];
+  const row = dashboardHistory(migratedQ5).at(-1)!;
+
+  expect(migratedQ5.history).toHaveLength(1);
+  expect(result.netBurn).toBeLessThan(0);
+  expect(result.endArr - result.openingArr).toBeGreaterThan(0);
+  expect(row.growthYear).toBeNull();
+  expect(row.valuation).toBe(result.endArr * 5);
+});
+
+it('describes both retained and newly recorded quarters in the migrated history notice', () => {
+  const q3 = play(createGame(demoSeed), 3);
+  const migratedQ3 = migrateM1(q3);
+
+  expect(historyGapNote(dashboardHistory(migratedQ3))).toBe('M1 did not save results for Q1–Q2. Showing Opening and Q3.');
+  expect(historyGapNote(dashboardHistory(play(migratedQ3, 1))))
+    .toBe('M1 did not save results for Q1–Q2. Showing Opening and Q3–Q4.');
+  expect(historyGapNote(dashboardHistory(play(q3, 1)))).toBeNull();
+});
