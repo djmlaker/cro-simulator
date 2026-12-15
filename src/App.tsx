@@ -13,7 +13,7 @@ import { dollars, percent } from './features/format';
 import { Qbr } from './features/Qbr';
 import { Personnel } from './features/Personnel';
 import { Setup } from './features/Setup';
-import { commitSave, decodeSave, loadSave, makeSave } from './persistence/save';
+import { commitSave, loadSave, makeSave, readSaveBackup, serializeSave } from './persistence/save';
 import type { LoadedSave, SaveEnvelope } from './persistence/save';
 
 const wholeUsd = new Intl.NumberFormat('en-US', {
@@ -137,13 +137,10 @@ export function App() {
 
   async function importSave(file: File) {
     const request = ++imported.current;
-    if (file.size > 1024 * 1024) { setError('The save file is larger than 1 MB.'); return; }
-    let raw: string;
-    try { raw = await file.text(); } catch { setError('Could not read that file.'); return; }
+    const incoming = await readSaveBackup(file);
     if (request !== imported.current) return;
-    const incoming = decodeSave(raw);
-    if (incoming.kind !== 'ready') {
-      setError(incoming.kind === 'invalid' ? incoming.message : 'Could not load that save.');
+    if ('error' in incoming) {
+      setError(incoming.error);
       return;
     }
     if (loaded.raw !== null && !window.confirm('Replace the current browser save with the imported run?')) return;
@@ -158,7 +155,7 @@ export function App() {
           <Group gap="xs" className="save-actions">
             {game && <Badge variant="outline" color="gray">Seed {game.rng.masterSeed}</Badge>}
             {loaded.raw !== null && <Button size="compact-sm" variant="subtle" color="gray" onClick={() => {
-              downloadSave(save ? JSON.stringify(save, null, 2) : loaded.raw, save ? 'cro-simulator-save.json' : 'cro-simulator-recovery.json');
+              downloadSave(save ? serializeSave(save) : loaded.raw, save ? 'cro-simulator-save.json' : 'cro-simulator-recovery.json');
             }}>Export save</Button>}
             <Button size="compact-sm" variant="subtle" color="gray" disabled={!!pending}
               onClick={() => fileInput.current?.click()}>Import save</Button>

@@ -11,6 +11,7 @@ export const saveKey = 'cro-simulator:save';
 export const schemaVersion = 4;
 export const rulesetVersion = assumptions.version;
 const legacyRuleset = 'm1-na-v1';
+const maxBackupSize = 5 * 1024 * 1024;
 
 export interface SaveEnvelope {
   schemaVersion: typeof schemaVersion;
@@ -277,13 +278,30 @@ export function loadSave(storage: StoragePort): LoadedSave {
   }
 }
 
+export function serializeSave(save: SaveEnvelope): string {
+  return JSON.stringify(save);
+}
+
+export async function readSaveBackup(file: Pick<Blob, 'size' | 'text'>): Promise<{ save: SaveEnvelope } | { error: string }> {
+  if (file.size > maxBackupSize) return { error: 'The save file is larger than 5 MiB.' };
+  let raw: string;
+  try {
+    raw = await file.text();
+  } catch {
+    return { error: 'Could not read that file.' };
+  }
+  const incoming = decodeSave(raw);
+  return incoming.kind === 'ready' ? { save: incoming.save }
+    : { error: incoming.kind === 'invalid' ? incoming.message : 'Could not load that save.' };
+}
+
 export function commitSave(storage: StoragePort, expectedRaw: string | null, save: SaveEnvelope):
   { raw: string } | { error: string; conflict: boolean } {
   try {
     if (storage.getItem(saveKey) !== expectedRaw) {
       return { error: 'This save changed in another tab. Reload before continuing.', conflict: true } as const;
     }
-    const raw = JSON.stringify(save);
+    const raw = serializeSave(save);
     storage.setItem(saveKey, raw);
     return { raw } as const;
   } catch {

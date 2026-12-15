@@ -1,10 +1,10 @@
 import { legacyFixture } from './legacyFixture.test-helper';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assumptions, demoSeed } from '../engine/assumptions';
 import { defaultCompany } from '../engine/company';
 import { advanceQuarter, createGame } from '../engine/game';
 import type { GameState } from '../engine/game';
-import { commitSave, decodeSave, loadSave, makeSave, saveKey } from './save';
+import { commitSave, decodeSave, loadSave, makeSave, readSaveBackup, saveKey, serializeSave } from './save';
 
 function step(state: GameState) {
   const result = advanceQuarter(state, {
@@ -22,7 +22,48 @@ function memoryStorage(initial?: string) {
   };
 }
 
+function recruitMidMarket(quarters: number, hiresPerQuarter: number, boostPipeline: boolean) {
+  let state = createGame(demoSeed, assumptions, { ...defaultCompany, focus: { kind: 'segment', segment: 'midmarket' } });
+  for (let quarter = 1; quarter <= quarters; quarter++) {
+    const hires = state.candidates.filter(({ role }) => role === 'AE').slice(0, hiresPerQuarter);
+    expect(hires).toHaveLength(hiresPerQuarter);
+    const turn = advanceQuarter(state, {
+      gameId: state.gameId, targetQuarter: quarter, boostPipeline,
+      actions: hires.map(({ id, expectedComp }) => ({ kind: 'hire', id, comp: expectedComp })),
+    });
+    if ('error' in turn) throw new Error(turn.error);
+    state = turn.state;
+  }
+  return makeSave(state, quarters + 1);
+}
+
 describe('local run persistence', () => {
+  it('imports the oversized pretty-printed Q16 backup created by earlier M4 builds', async () => {
+    const save = recruitMidMarket(16, 1, false);
+    const backup = new Blob([JSON.stringify(save, null, 2)]);
+    expect(backup.size).toBeGreaterThan(1024 * 1024);
+    const imported = await readSaveBackup(backup);
+    if ('error' in imported) throw new Error(imported.error);
+    expect(imported.save).toEqual(save);
+  });
+
+  it('exports and re-imports a full mid-market run that hires every available AE and funds pipeline every quarter', async () => {
+    const save = recruitMidMarket(20, 3, true);
+    expect(save.state.completedQuarter).toBe(20);
+    expect(save.state.history.reduce((count, quarter) => count + (quarter.personnel?.hired.length ?? 0), 0)).toBe(60);
+    const backup = new Blob([serializeSave(save)]);
+    expect(backup.size).toBeGreaterThan(1024 * 1024);
+    const imported = await readSaveBackup(backup);
+    if ('error' in imported) throw new Error(imported.error);
+    expect(imported.save).toEqual(save);
+  });
+
+  it('rejects oversized backup files without reading them', async () => {
+    const text = vi.fn<() => Promise<string>>();
+    expect(await readSaveBackup({ size: 5 * 1024 * 1024 + 1, text })).toEqual({ error: 'The save file is larger than 5 MiB.' });
+    expect(text).not.toHaveBeenCalled();
+  });
+
   it('restores history, billing and RNG exactly after two turns', () => {
     const initial = createGame(demoSeed, assumptions, { ...defaultCompany, pricing: 'usage-commit' }, 'testing');
     const state = step(step(initial));
