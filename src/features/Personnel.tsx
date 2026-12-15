@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import { Button, NativeSelect, NumberInput, Paper, Text, Title } from '@mantine/core';
 import type { Forecast, GameState } from '../engine/game';
-import { benchmark, preparePersonnel, promotion, ramp, roles, territories } from '../engine/people';
+import { benchmark, preparePersonnel, promotion, ramp, roles, territories, territoryRegion, workRegion } from '../engine/people';
 import type { Compensation, Employee, PersonnelAction, Profile, Territory } from '../engine/people';
+import { prepareHubs } from '../engine/regions';
+import type { Hub, Region } from '../engine/regions';
 import { dollars, percent, period } from './format';
 
 type Props = {
   game: GameState; actions: PersonnelAction[]; projection: Forecast | null;
+  openings: Region[];
   onActions: (actions: PersonnelAction[]) => void; blocked: boolean;
 };
 
-export function Personnel({ game, actions, projection, onActions, blocked }: Props) {
+export function Personnel({ game, actions, projection, openings, onActions, blocked }: Props) {
   const quarter = game.completedQuarter + 1;
   const [candidateId, setCandidate] = useState(game.candidates[0]?.id ?? -1);
   const [employeeId, setEmployee] = useState(game.employees[0]?.id ?? -1);
@@ -18,17 +21,19 @@ export function Personnel({ game, actions, projection, onActions, blocked }: Pro
   const candidate = game.candidates.find(({ id }) => id === candidateId);
   const employee = game.employees.find(({ id }) => id === employeeId);
   const ready = game.phase === 'playing' && !blocked;
-  const prepared = preparePersonnel(game.employees, game.candidates, actions, quarter);
+  const expansion = prepareHubs(game.hubs, openings, quarter);
+  const hubs = 'error' in expansion ? game.hubs : expansion.hubs;
+  const prepared = preparePersonnel(game.employees, game.candidates, actions, quarter, hubs);
   const nextRoster = 'error' in prepared ? game.employees : prepared.employees;
 
   function change(next: PersonnelAction[]) {
-    const validation = preparePersonnel(game.employees, game.candidates, next, quarter);
+    const validation = preparePersonnel(game.employees, game.candidates, next, quarter, hubs);
     if ('error' in validation) setMessage(validation.error);
     else { setMessage(''); onActions(next); }
   }
 
   return <section className="personnel-section" aria-labelledby="personnel-title">
-    <Text className="eyebrow">PEOPLE OPERATIONS · NORTH AMERICA</Text>
+    <Text className="eyebrow">PEOPLE OPERATIONS</Text>
     <Title order={2} id="personnel-title">Recruiting and personnel</Title>
     <div className="workspace-grid review-grid">
       <Paper component="section" withBorder className="surface history" aria-labelledby="market-title">
@@ -36,7 +41,7 @@ export function Personnel({ game, actions, projection, onActions, blocked }: Pro
         <Text size="sm" c="var(--muted)">{game.candidates.length ? `Offers expire after ${period(quarter)}. Hire at 90% or more of expected total compensation.` : 'No candidates available.'}</Text>
         {candidate && <>
           <NativeSelect label="Inspect candidate" value={candidate.id} onChange={(event) => setCandidate(Number(event.currentTarget.value))}
-            data={game.candidates.map((person) => ({ value: String(person.id), label: `${roles[person.role][0]} · ${person.name}` }))} />
+            data={game.candidates.map((person) => ({ value: String(person.id), label: `${roles[person.role][0]} · ${person.name}${person.region ? ` · ${person.region}` : ''}` }))} />
           <ProfileDetail person={candidate} />
           <Text size="sm">Expected annual compensation: {dollars(candidate.expectedComp.baseAnnual + candidate.expectedComp.variableAnnual)} OTE</Text>
           <CompEditor key={candidate.id} initial={candidate.expectedComp} disabled={!ready || actions.some(({ kind, id }) => kind === 'hire' && id === candidate.id)}
@@ -56,7 +61,7 @@ export function Personnel({ game, actions, projection, onActions, blocked }: Pro
             <div><dt>Annual target variable</dt><dd>{dollars(employee.comp.variableAnnual)}</dd></div>
           </dl>
           <Text size="sm" c="var(--muted)">{employee.location} · {employee.territory ? territories[employee.territory] : 'Unassigned'}</Text>
-          {ready && <EmployeeEditor key={employee.id} employee={employee}
+          {ready && <EmployeeEditor key={employee.id} employee={employee} hubs={hubs}
             onQueue={(action) => change([...actions, action])} />}
         </>}
       </Paper>
@@ -111,11 +116,13 @@ function CompEditor({ initial, disabled, label, onSave }: { initial: Compensatio
   </>;
 }
 
-function EmployeeEditor({ employee, onQueue }: { employee: Employee; onQueue: (action: PersonnelAction) => void }) {
+function EmployeeEditor({ employee, hubs, onQueue }: { employee: Employee; hubs: Hub[]; onQueue: (action: PersonnelAction) => void }) {
   const [kind, setKind] = useState('comp');
   const [territory, setTerritory] = useState(employee.territory ?? '');
   const destination = promotion(employee.role);
-  const offer = destination && benchmark(destination);
+  const offer = destination && benchmark(destination, workRegion(employee));
+  const choices = (Object.keys(territories) as Territory[]).filter((entry) => hubs.some(({ region }) => region === territoryRegion(entry)));
+  const destinationTerritory = choices.includes(territory as Territory) ? territory as Territory : null;
   const promotionComp = offer && {
     ...offer, baseAnnual: Math.max(offer.baseAnnual, employee.comp.baseAnnual + employee.comp.variableAnnual - offer.variableAnnual),
   };
@@ -130,9 +137,9 @@ function EmployeeEditor({ employee, onQueue }: { employee: Employee; onQueue: (a
       onSave={(comp) => onQueue({ kind: 'promote', id: employee.id, comp })} />}
     {kind === 'fire' && <Button mt="xs" variant="light" color="orange" size="compact-sm" onClick={() => onQueue({ kind: 'fire', id: employee.id })}>Queue dismissal</Button>}
     {kind === 'assign' && <>
-      <NativeSelect label="Destination territory" value={territory} onChange={(event) => setTerritory(event.currentTarget.value)}
-        data={[...Object.entries(territories).map(([value, label]) => ({ value, label })), { value: '', label: 'Unassigned' }]} />
-      <Button mt="xs" variant="light" color="teal" size="compact-sm" onClick={() => onQueue({ kind: 'assign', id: employee.id, territory: (territory || null) as Territory | null })}>Queue reassignment</Button>
+      <NativeSelect label="Destination territory" value={destinationTerritory ?? ''} onChange={(event) => setTerritory(event.currentTarget.value)}
+        data={[...choices.map((value) => ({ value, label: territories[value] })), { value: '', label: 'Unassigned' }]} />
+      <Button mt="xs" variant="light" color="teal" size="compact-sm" onClick={() => onQueue({ kind: 'assign', id: employee.id, territory: destinationTerritory })}>Queue reassignment</Button>
     </>}
   </div>;
 }

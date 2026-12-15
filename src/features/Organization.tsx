@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Button, Group, NativeSelect, Paper, Text, Title } from '@mantine/core';
+import { regions } from '../engine/company';
 import { forecast } from '../engine/game';
 import type { GameState, QuarterPlan } from '../engine/game';
 import { organization, ramp, reportingError } from '../engine/organization';
 import type { ManagerId } from '../engine/organization';
 import { personnelEffects, preparePersonnel, roles } from '../engine/people';
 import type { Employee, PersonnelAction } from '../engine/people';
+import { prepareHubs } from '../engine/regions';
 import { dollars, percent, period } from './format';
 
 export function Organization({ game, plan, blocked, onActions }: {
@@ -16,7 +18,9 @@ export function Organization({ game, plan, blocked, onActions }: {
   const actions = plan.actions ?? [];
   const playing = game.phase === 'playing';
   const quarter = playing ? plan.targetQuarter : game.completedQuarter;
-  const prepared = preparePersonnel(game.employees, game.candidates, actions, quarter);
+  const expansion = prepareHubs(game.hubs, plan.openHubs ?? [], quarter);
+  const hubs = 'error' in expansion ? game.hubs : expansion.hubs;
+  const prepared = preparePersonnel(game.employees, game.candidates, actions, quarter, hubs);
   const employees = 'error' in prepared ? game.employees : prepared.employees;
   const roster = new Map(employees.map((employee) => [employee.id, employee]));
   const org = organization(employees, quarter);
@@ -32,7 +36,7 @@ export function Organization({ game, plan, blocked, onActions }: {
   function submit(employee: Employee, managerId: ManagerId) {
     const next: PersonnelAction[] = [...actions.filter((action) => !(action.kind === 'report' && action.id === employee.id)),
       { kind: 'report', id: employee.id, managerId }];
-    const validation = preparePersonnel(game.employees, game.candidates, next, quarter);
+    const validation = preparePersonnel(game.employees, game.candidates, next, quarter, hubs);
     if ('error' in validation) setMessage(validation.error);
     else { setMessage(''); onActions(next); }
   }
@@ -88,19 +92,24 @@ export function Organization({ game, plan, blocked, onActions }: {
           </table>
           {rampingLeader && <Text size="sm" c="var(--muted)">A new leader is still ramping. Delegation can free up CRO capacity while lowering AE coaching and deal win odds in the near term.</Text>}
         </>}
-        <dl className="actuals">
+        {projection && projection.regions.length > 1
+          ? <dl className="actuals">{projection.regions.map((region) => <div key={region.region}>
+            <dt>{regions[region.region]} technical / enablement / customer success</dt>
+            <dd>{percent(region.technical)} / {percent(region.enablement)} / {percent(region.csm)}</dd>
+          </div>)}<div><dt>Leaders over capacity</dt><dd>{overloaded}</dd></div></dl>
+          : <dl className="actuals">
           <div><dt>Technical coverage</dt><dd>{percent(coverage.technical)}</dd></div>
           <div><dt>Enablement</dt><dd>{percent(coverage.enablement)}</dd></div>
           <div><dt>Customer success coverage</dt><dd>{percent(coverage.csm)}</dd></div>
           <div><dt>Leaders over capacity</dt><dd>{overloaded}</dd></div>
-        </dl>
+        </dl>}
         <Text size="sm" mt="sm" c="var(--muted)">
           {overloaded ? 'Delegate to a leader with spare capacity. Overloaded spans reduce coaching and morale.'
             : 'Spans are within capacity. Compare coaching before changing who reports to whom.'}
           {' '}New leaders ramp into their coaching impact. AEs under a frontline manager and VP receive 80% manager and 20% VP coaching.
         </Text>
-        {coverage.aEs.length > 0 && coverage.technical < 1 && <Text size="sm" mt="xs" c="var(--muted)">Consider more sales engineering or forward-deployed support to improve technical coverage and win odds.</Text>}
-        {coverage.aEs.length > 0 && coverage.enablement < 1 && <Text size="sm" mt="xs" c="var(--muted)">Enablement hires can raise win odds as they ramp.</Text>}
+        {(projection ? projection.regions.some((row) => row.quota > 0 && row.technical < 1) : coverage.aEs.length > 0 && coverage.technical < 1) && <Text size="sm" mt="xs" c="var(--muted)">Consider more sales engineering or forward-deployed support to improve technical coverage and win odds.</Text>}
+        {(projection ? projection.regions.some((row) => row.quota > 0 && row.enablement < 1) : coverage.aEs.length > 0 && coverage.enablement < 1) && <Text size="sm" mt="xs" c="var(--muted)">Enablement hires can raise win odds as they ramp.</Text>}
         {game.arr > 0 && coverage.csm < 1 && <Text size="sm" mt="xs" c="var(--muted)">Add customer success capacity to support adoption and renewals.</Text>}
       </section>
     </div>

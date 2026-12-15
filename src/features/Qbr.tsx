@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { NativeSelect, Paper, Text, Title } from '@mantine/core';
+import { regions } from '../engine/company';
 import { customerName } from '../engine/customers';
 import { retentionMovements } from '../engine/finance';
 import type { QuarterResult } from '../engine/game';
@@ -30,11 +31,15 @@ export function Qbr({ history }: { history: QuarterResult[] }) {
 function Review({ result }: { result: QuarterResult }) {
   const { review, quarter, ledger } = result;
   const { expansion, contraction, churn } = retentionMovements(ledger);
+  const setup = result.regions?.reduce((sum, row) => sum + row.setup, 0) ?? 0;
+  const upkeep = result.regions?.reduce((sum, row) => sum + row.upkeep, 0) ?? 0;
   const bookRows: [string, number | null][] = [
     ['Opening ARR', result.openingArr], ['New ARR', result.newArr], ['Expansion', review ? expansion : null],
     ['Contraction', review ? -contraction : null], ['Churn', review ? -churn : null], ['Closing ARR', result.endArr],
     ['Opening cash', result.openingCash], ['Invoice collections', result.collections],
-    ['Operating outflows', -result.outflows], ['Closing cash', result.endCash],
+    ['Operating outflows', -(result.outflows - setup - upkeep)],
+    ...(result.regions ? [['Hub setup', -setup], ['Hub upkeep', -upkeep]] as [string, number][] : []),
+    ['Closing cash', result.endCash],
   ];
   return <>
     {review ? <>
@@ -86,6 +91,13 @@ function Review({ result }: { result: QuarterResult }) {
         <tbody>{bookRows.map(([label, value]) => <tr key={label}><th scope="row">{label}</th><td>{value === null ? '—' : amount(value)}</td></tr>)}</tbody>
       </table>
     </div>
+    {result.regions && <details>
+      <summary>Regional results</summary>
+      <ul>{result.regions.map((row) => <li key={row.region}>
+        {regions[row.region]} · {row.active ? 'Operational' : 'Prelaunch'} · {dollars(row.arr)} closing ARR ·
+        {' '}{row.generated} qualified / {row.eligible} eligible deals · {dollars(row.setup)} setup / {dollars(row.upkeep)} upkeep
+      </li>)}</ul>
+    </details>}
     {review && <>
       <details>
         <summary>{review.renewals.length} renewal outcomes</summary>
