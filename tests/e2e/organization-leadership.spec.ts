@@ -1,9 +1,33 @@
 import { expect, test } from '@playwright/test';
 import { advanceQuarter } from './advance';
-import { createGame } from '../../src/engine/game';
+import { createGame, forecast } from '../../src/engine/game';
+import { dollars } from '../../src/features/format';
 import { makeSave, saveKey, serializeSave } from '../../src/persistence/save';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } } });
+
+test('keeps the employee in staffing, payroll and leadership forecasts until departure is chosen', async ({ page }) => {
+  const state = createGame(2025);
+  const employee = state.employees.find(({ role }) => role === 'SE')!;
+  state.pendingEvent = { kind: 'attrition', quarter: 1, subject: employee.id };
+  await page.addInitScript(({ key, raw }) => localStorage.setItem(key, raw),
+    { key: saveKey, raw: serializeSave(makeSave(state, 1)) });
+  await page.goto('/');
+  const staffing = page.getByRole('region', { name: 'Staffing plan · Q1' });
+  const headcount = staffing.getByText('Starting headcount', { exact: true }).locator('..').locator('dd');
+  const payroll = staffing.getByText('Quarterly base payroll', { exact: true }).locator('..').locator('dd');
+  const reports = page.getByRole('row', { name: 'CRO direct reports' }).getByRole('cell').last();
+  const plan = { gameId: state.gameId, targetQuarter: 1 };
+  const neutral = forecast(state, plan)!;
+  const departure = forecast(state, { ...plan, eventChoice: { eventId: '1:attrition', optionId: 'decline' } })!;
+  await expect(headcount).toHaveText('5');
+  await expect(payroll).toHaveText(dollars(neutral.basePayroll));
+  await expect(reports).toHaveText('5 / 5');
+  await page.getByRole('radio', { name: 'Accept departure' }).check();
+  await expect(headcount).toHaveText('4');
+  await expect(payroll).toHaveText(dollars(departure.basePayroll));
+  await expect(reports).toHaveText('4 / 5');
+});
 
 test('drops reporting edits to a departing manager and lets the rep be reassigned', async ({ page }) => {
   const state = createGame(2025);

@@ -126,6 +126,7 @@ export function App() {
   const respond = event ? preview('respond') : null;
   const selected = event ? response === 'respond' ? respond : response === 'decline' ? decline : null : decline;
   const needsResponse = Boolean(event && !response);
+  const projection = needsResponse && game && plan ? forecast(game, plan) : selected;
   const target = event?.kind === 'attrition' ? game?.employees.find(({ id }) => id === event.subject)?.name
     : event?.kind === 'major-deal' ? customerName(`deal-${event.subject}`)
     : event?.kind === 'escalation' ? customerName(event.subject)
@@ -288,14 +289,14 @@ export function App() {
           <Title order={2} id="metrics-title">Operating metrics</Title>
           <DashboardMetrics row={rows[rows.length - 1]} />
         </section>
-        <Expansion game={game} openings={openHubs} blocked={!!pending} projection={selected ?? decline}
+        <Expansion game={game} openings={openHubs} blocked={!!pending} projection={projection}
           onOpenings={(next) => {
             setActions(actions.filter((action) => action.kind !== 'assign'
               || !openHubs.includes(territoryRegion(action.territory)) || next.includes(territoryRegion(action.territory))));
             setOpenHubs(next);
           }} />
         <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={actions} openings={openHubs}
-          projection={selected ?? decline} onActions={setActions} blocked={!!pending} />
+          projection={projection} onActions={setActions} blocked={!!pending} />
         <Organization key={`${game.gameId}:${quarter}:org`} game={game} plan={plan!} blocked={!!pending} onActions={setActions} />
         <div className="workspace-grid review-grid" key={game.gameId}>
           <Customers game={game} />
