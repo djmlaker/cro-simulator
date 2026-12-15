@@ -3,6 +3,7 @@ import { demoSeed } from '../engine/assumptions';
 import { dashboardHistory } from '../engine/dashboard';
 import { advanceQuarter, createGame } from '../engine/game';
 import type { GameState } from '../engine/game';
+import { historyGapNote } from '../features/format';
 import { decodeSave } from './save';
 
 function play(initial: GameState, count: number) {
@@ -47,4 +48,14 @@ it('uses available net burn and net new ARR before the migrated history has four
   expect(result.endArr - result.openingArr).toBeGreaterThan(0);
   expect(row.growthYear).toBeNull();
   expect(row.valuation).toBe(result.endArr * 5);
+});
+
+it('describes both retained and newly recorded quarters in the migrated history notice', () => {
+  const q3 = play(createGame(demoSeed), 3);
+  const migratedQ3 = migrateM1(q3);
+
+  expect(historyGapNote(dashboardHistory(migratedQ3))).toBe('M1 did not save results for Q1–Q2. Showing Opening and Q3.');
+  expect(historyGapNote(dashboardHistory(play(migratedQ3, 1))))
+    .toBe('M1 did not save results for Q1–Q2. Showing Opening and Q3–Q4.');
+  expect(historyGapNote(dashboardHistory(play(q3, 1)))).toBeNull();
 });

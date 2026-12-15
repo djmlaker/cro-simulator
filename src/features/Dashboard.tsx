@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Paper, Text, Title } from '@mantine/core';
 import { dashboardChartData } from '../engine/dashboard';
 import type { HistoryRow } from '../engine/dashboard';
-import { dollars, percent, period } from './format';
+import { dollars, historyGapNote, percent, period } from './format';
 
 const Timelines = lazy(() => import('./Timelines'));
 
@@ -52,11 +52,12 @@ export function DashboardMetrics({ row, primary = false }: { row: HistoryRow; pr
 
 export function DashboardHistory({ rows }: { rows: HistoryRow[] }) {
   const data = dashboardChartData(rows);
+  const gapNote = historyGapNote(rows);
   return (
     <Paper component="section" withBorder className="surface history" aria-labelledby="history-title">
       <Text className="eyebrow">PERFORMANCE</Text>
       <Title order={2} id="history-title">Quarterly history</Title>
-      {data.length > rows.length && <Text c="var(--muted)" size="sm">The migrated save contains only its last completed quarter. Earlier results were not recorded.</Text>}
+      {gapNote && <Text c="var(--muted)" size="sm">{gapNote}</Text>}
       <Suspense fallback={<Text c="var(--muted)" mih={242}>Loading history charts…</Text>}>
         <Timelines data={data} />
       </Suspense>
