@@ -12,7 +12,7 @@ import type { Region } from './engine/regions';
 import { Customers } from './features/Customers';
 import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
 import { Expansion } from './features/Expansion';
-import { confidenceOf, eventCopy, eventId } from './engine/events';
+import { confidenceOf, departingEmployeeId, eventCopy, eventId } from './engine/events';
 import type { EventChoice } from './engine/events';
 import { customerName } from './engine/customers';
 import { dollars, percent, period } from './features/format';
@@ -124,6 +124,8 @@ export function App() {
   const respond = event ? preview('respond') : null;
   const selected = event ? response === 'respond' ? respond : response === 'decline' ? decline : null : decline;
   const needsResponse = Boolean(event && !response);
+  const departing = departingEmployeeId(event, plan?.eventChoice);
+  const conflictingReporting = departing !== null && actions.some((action) => action.kind === 'report' && action.managerId === departing);
   const target = event?.kind === 'attrition' ? game?.employees.find(({ id }) => id === event.subject)?.name
     : event?.kind === 'major-deal' ? customerName(`deal-${event.subject}`)
     : event?.kind === 'escalation' ? customerName(event.subject)
@@ -248,7 +250,7 @@ export function App() {
                 {event && copy ? <fieldset className="decision" disabled={!!pending}>
                   <legend>{copy[0]}{event.kind === 'fundraising' && ` · ${dollars(event.amount)}`}</legend>
                   <Text size="sm">Target: {target}</Text>
-                  <div><label><input type="radio" name="event" checked={response === 'decline'} disabled={!decline}
+                  <div><label><input type="radio" name="event" checked={response === 'decline'} disabled={!decline && event.kind !== 'attrition'}
                     onChange={() => setResponse('decline')} /> {copy[2]}</label>
                     <Text size="sm" c="var(--muted)">{copy[4]}</Text></div>
                   <div><label><input type="radio" name="event" checked={response === 'respond'} disabled={!respond}
@@ -262,8 +264,10 @@ export function App() {
                 <ForecastComparison options={copy ? [{ label: copy[2], preview: decline }, { label: copy[1], preview: respond }]
                   : [{ label: 'Current plan', preview: decline }]} selected={selected} />
                 <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {actions.length + openHubs.length} queued</Text>
-                {needsResponse && <Text id="event-response-required" size="sm" mb="xs">Choose a response to the strategic event before advancing.</Text>}
-                <Button color="teal" disabled={!!pending || !selected} aria-describedby={needsResponse ? 'event-response-required' : undefined}
+                {(needsResponse || conflictingReporting) && <Text id="event-response-required" size="sm" mb="xs">
+                  {needsResponse ? 'Choose a response to the strategic event before advancing.' : 'Remove or redirect queued reporting changes to the departing manager.'}
+                </Text>}
+                <Button color="teal" disabled={!!pending || !selected} aria-describedby={needsResponse || conflictingReporting ? 'event-response-required' : undefined}
                   onClick={advance}>Advance quarter</Button>
               </>
             ) : <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}

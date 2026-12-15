@@ -1,8 +1,36 @@
-import { advanceQuarter } from './advance';
 import { expect, test } from '@playwright/test';
+import { advanceQuarter } from './advance';
+import { createGame } from '../../src/engine/game';
+import { makeSave, saveKey, serializeSave } from '../../src/persistence/save';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } } });
 
+test('removes a departing manager from reporting options and blocks a conflicting queued edit', async ({ page }) => {
+  const state = createGame(2025);
+  const leader = state.employees.find(({ role }) => role === 'SE')!;
+  leader.role = 'FrontlineManager';
+  state.pendingEvent = { kind: 'attrition', quarter: 1, subject: leader.id };
+  await page.addInitScript(({ key, raw }) => localStorage.setItem(key, raw),
+    { key: saveKey, raw: serializeSave(makeSave(state, 1)) });
+  await page.goto('/');
+  const rep = state.employees[0].name;
+  const edit = page.getByRole('button', { name: `Edit reporting for ${rep}` });
+  const reportsTo = page.getByLabel(`Reports to · ${rep}`);
+  const managerOption = reportsTo.locator(`option[value="${leader.id}"]`);
+  await edit.click();
+  await expect(managerOption).toHaveCount(1);
+  await reportsTo.selectOption(String(leader.id));
+  await page.getByRole('button', { name: 'Queue reporting change' }).click();
+  await page.getByRole('radio', { name: 'Accept departure' }).check();
+  await expect(managerOption).toHaveCount(0);
+  await expect(page.getByText('Remove or redirect queued reporting changes to the departing manager.')).toBeVisible();
+  const advance = page.getByRole('button', { name: 'Advance quarter' });
+  await expect(advance).toBeDisabled();
+  await page.getByRole('button', { name: `Remove change reporting for ${rep}` }).click();
+  await expect(advance).toBeEnabled();
+  await advance.click();
+  await expect(page.getByText(`Voluntary departures: ${leader.name}.`, { exact: false })).toBeVisible();
+});
 test('compares direct and delegated spans with the keyboard and commits the reporting tree', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/');

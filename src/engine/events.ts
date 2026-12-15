@@ -11,6 +11,11 @@ export type StrategicEvent = { quarter: number } & (
 );
 export type EventChoice = { eventId: string; optionId: 'respond' | 'decline' };
 
+export function departingEmployeeId(event: StrategicEvent | null | undefined, choice?: EventChoice) {
+  return event?.kind === 'attrition' && choice?.optionId === 'decline' && choice.eventId === eventId(event.quarter, event.kind)
+    ? event.subject : null;
+}
+
 export const eventCopy = {
   competition: ['Competitive threat', 'Fund competitive response', 'Hold position',
     '+4 pp deal win odds this quarter and next.', 'No cost or change to win odds.', 30_000_000],
@@ -100,6 +105,6 @@ export function resolveEvent(state: GameState, quarter: number, choice?: EventCh
     major: respond && event?.kind === 'major-deal' ? event.subject : null,
     escalation: respond && event?.kind === 'escalation' ? event.subject : null,
     retain: respond && event?.kind === 'attrition' ? event.subject : null,
-    departure: option === 'decline' && event?.kind === 'attrition' ? event.subject : null,
+    departure: departingEmployeeId(event, choice),
   };
 }

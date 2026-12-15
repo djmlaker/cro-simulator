@@ -228,6 +228,9 @@ function prepareTurn(state: GameState, plan: QuarterPlan, config: Assumptions) {
   }
   const personnel = preparePersonnel(state.employees, state.candidates, plan.actions ?? [], quarter, hubs.hubs);
   if ('error' in personnel) return { error: personnel.error };
+  if (event.departure !== null && plan.actions?.some((action) => action.kind === 'report' && action.managerId === event.departure)) {
+    return { error: 'Remove or redirect queued reporting changes to the departing manager.' };
+  }
   if (event.retain !== null && !personnel.employees.some(({ id }) => id === event.retain)) {
     return { error: 'The retention bonus cannot be paid to an employee leaving in this plan.' };
   }

@@ -1,6 +1,7 @@
 import { declineEvent } from './eventPlan.test-helper';
 import { expect, it } from 'vitest';
 import { assumptions, demoSeed } from './assumptions';
+import { eventId } from './events';
 import { advanceQuarter, createGame, forecast } from './game';
 import { organization } from './organization';
 import { benchmark, preparePersonnel } from './people';
@@ -21,6 +22,24 @@ const delegation: PersonnelAction[] = [
   { kind: 'report', id: 9, managerId: 10 },
   ...[0, 1, 2].map((id): PersonnelAction => ({ kind: 'report', id, managerId: 9 })),
 ];
+
+it('rejects new reports to a manager accepting departure but still repairs their existing reports', () => {
+  const game = fixture();
+  const state = { ...game, pendingEvent: { kind: 'attrition' as const, quarter: 1, subject: 9 },
+    employees: game.employees.map((employee) => employee.id === 1 ? { ...employee, managerId: 9 } : employee) };
+  const choice = { eventId: eventId(1, 'attrition'), optionId: 'decline' as const };
+  const queued = { ...plan(state, [{ kind: 'report', id: 0, managerId: 9 }]), eventChoice: choice };
+  expect(forecast(state, queued)).toBeNull();
+  expect(advanceQuarter(state, queued)).toEqual({ error: 'Remove or redirect queued reporting changes to the departing manager.' });
+  expect(forecast(state, { ...queued, eventChoice: { ...choice, optionId: 'respond' } })).not.toBeNull();
+  const next = advanceQuarter(state, { ...queued, actions: [] }, assumptions, {
+    state: createDraws(state.rng).state, draw: () => 0.5,
+  });
+  if ('error' in next) throw new Error(next.error);
+  expect(next.state.employees.find(({ id }) => id === 9)).toBeUndefined();
+  expect(next.state.employees.find(({ id }) => id === 1)?.managerId).toBe('player');
+  expect(next.result.leadership?.reparented).toBe(1);
+});
 
 it('authorizes role-appropriate reporting changes but rejects self-management, cycles, and non-leaders', () => {
   const game = fixture();
