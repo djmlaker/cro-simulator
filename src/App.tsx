@@ -6,10 +6,12 @@ import type { Company } from './engine/company';
 import { dashboardHistory } from './engine/dashboard';
 import { advanceQuarter, boardGoals, createGame, forecast } from './engine/game';
 import type { Forecast, Phase, QuarterResult } from './engine/game';
+import type { PersonnelAction } from './engine/people';
 import { Customers } from './features/Customers';
 import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
 import { dollars, percent } from './features/format';
 import { Qbr } from './features/Qbr';
+import { Personnel } from './features/Personnel';
 import { Setup } from './features/Setup';
 import { commitSave, decodeSave, loadSave, makeSave } from './persistence/save';
 import type { LoadedSave, SaveEnvelope } from './persistence/save';
@@ -64,12 +66,14 @@ function QuarterClose({ result }: { result: QuarterResult | null }) {
             <div><dt>Cash collected</dt><dd>{dollars(result.collections)}</dd></div>
             <div><dt>Net burn</dt><dd>{dollars(result.netBurn)}</dd></div>
             <div><dt>Campaign cost</dt><dd>{dollars(result.campaignCost)}</dd></div>
-            <div><dt>Quota attainment</dt><dd>{percent(result.attainment)}</dd></div>
-            <div><dt>Pipeline coverage</dt><dd>{result.pipelineCoverage.toFixed(2)}×</dd></div>
+            <div><dt>Quota attainment</dt><dd>{result.attainment === null ? '—' : percent(result.attainment)}</dd></div>
+            <div><dt>Pipeline coverage</dt><dd>{result.pipelineCoverage === null ? '—' : `${result.pipelineCoverage.toFixed(2)}×`}</dd></div>
           </dl>
           <Text className="close-note" size="sm">
             {result.generated} new opportunities generated
-            {result.generatedEligibleQuarter <= assumptions.horizon ? ` for Quarter ${result.generatedEligibleQuarter}.` : ' after the run’s horizon.'}
+            {Object.keys(result.personnel?.generatedByQuarter ?? {}).length > 1
+              ? ` across Quarters ${Object.keys(result.personnel!.generatedByQuarter).join(', ')}.`
+              : result.generatedEligibleQuarter <= assumptions.horizon ? ` for Quarter ${Object.keys(result.personnel?.generatedByQuarter ?? {})[0] ?? result.generatedEligibleQuarter}.` : ' after the run’s horizon.'}
           </Text>
         </>
       ) : <Text c="var(--muted)" className="empty">Results appear after you advance your first quarter.</Text>}
@@ -87,6 +91,7 @@ export function App() {
   const [loaded, setLoaded] = useState<LoadedSave>(() => loadSave(browserStorage));
   const [setup, setSetup] = useState(false);
   const [boost, setBoost] = useState(false);
+  const [actions, setActions] = useState<PersonnelAction[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState<{ save: SaveEnvelope; message: string; conflict: boolean } | null>(null);
@@ -95,7 +100,7 @@ export function App() {
   const save = loaded.kind === 'ready' ? loaded.save : null;
   const game = save?.state;
   const quarter = (game?.completedQuarter ?? 0) + 1;
-  const plan = game ? { gameId: game.gameId, targetQuarter: quarter, boostPipeline: boost } : null;
+  const plan = game ? { gameId: game.gameId, targetQuarter: quarter, boostPipeline: boost, actions } : null;
   const baseline = game && plan && forecast(game, { ...plan, boostPipeline: false });
   const paid = game && plan && forecast(game, { ...plan, boostPipeline: true });
   const rows = game ? dashboardHistory(game) : null;
@@ -112,6 +117,7 @@ export function App() {
     setLoaded({ kind: 'ready', raw: result.raw, save: next });
     setPending(null);
     setBoost(false);
+    setActions([]);
     setSetup(false);
     return true;
   }
@@ -181,7 +187,7 @@ export function App() {
               {pending.conflict
                 ? <Button size="xs" onClick={() => window.location.reload()}>Reload saved run</Button>
                 : <Button size="xs" onClick={() => persist(pending.save)}>Retry save</Button>}
-              <Button size="xs" variant="default" onClick={() => { setPending(null); setBoost(false); }}>Discard unsaved changes</Button>
+              <Button size="xs" variant="default" onClick={() => { setPending(null); setBoost(false); setActions([]); }}>Discard unsaved changes</Button>
             </Group>
           </Alert>
         )}
@@ -223,6 +229,7 @@ export function App() {
                   />
                 </div>
                 <ForecastComparison baseline={baseline} paid={paid} boost={boost} />
+                <Text size="sm" mb="sm"><a href="#personnel-title">Recruiting and personnel</a> · {actions.length} queued</Text>
                 <Button color="teal" disabled={!!pending} onClick={advance}>Advance quarter</Button>
               </>
             ) : game.phase !== 'playing' && <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}
@@ -234,6 +241,8 @@ export function App() {
           <Title order={2} id="metrics-title">Operating metrics</Title>
           <DashboardMetrics row={rows[rows.length - 1]} />
         </section>
+        <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={actions}
+          projection={(boost ? paid : baseline) ?? null} onActions={setActions} blocked={!!pending} />
         <div className="workspace-grid review-grid" key={game.gameId}>
           <Customers game={game} />
           <Qbr history={game.history} />

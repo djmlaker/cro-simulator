@@ -9,8 +9,10 @@ export function Customers({ game }: { game: GameState }) {
   const [selected, setSelected] = useState('');
   const account = game.customers.find(({ id }) => id === selected) ?? game.customers[0];
   const quarter = game.completedQuarter + 1;
-  const deals = game.phase === 'playing' ? game.opportunities.filter((deal) => deal.eligibleQuarter === quarter) : [];
-  const futureDeals = game.phase === 'playing' ? game.opportunities.filter((deal) => deal.eligibleQuarter > quarter) : [];
+  const owners = new Map(game.employees.map(({ id, name }) => [id, name]));
+  const pipeline = game.phase === 'playing' ? game.opportunities.map((deal) => ({ ...deal, ownerName: owners.get(deal.rep) })) : [];
+  const deals = pipeline.filter((deal) => deal.eligibleQuarter === quarter);
+  const futureDeals = pipeline.filter((deal) => deal.eligibleQuarter > quarter);
   const active = game.customers.filter(({ dueQuarter }) => dueQuarter !== null);
   const lastRenewal = account && game.history.flatMap(({ review, quarter }) =>
     (review?.renewals ?? []).filter(({ accountId }) => accountId === account.id).map((renewal) => ({ ...renewal, quarter }))).at(-1);
@@ -51,7 +53,7 @@ function DealTable({ deals, quarter, label }: { deals: Opportunity[]; quarter: n
       <thead><tr><th scope="col">Prospect</th><th scope="col">Owner</th><th scope="col">Base ARR</th></tr></thead>
       <tbody>{deals.map((deal) => (
         <tr key={deal.id}><th scope="row"><DealDetail deal={deal} quarter={quarter} /></th>
-          <td>AE {deal.rep + 1}</td><td>{dollars(deal.estimatedArr)}</td></tr>
+          <td>{deal.ownerName ?? `AE ${deal.rep + 1}`}</td><td>{dollars(deal.estimatedArr)}</td></tr>
       ))}</tbody>
     </table>
   </div>;

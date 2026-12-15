@@ -55,7 +55,7 @@ describe('local run persistence', () => {
     const loaded = decodeSave(JSON.stringify({ schemaVersion: 2, rulesetVersion: 'm2-na-v1', revision: 4, state }));
     if (loaded.kind !== 'ready') throw new Error('Expected an M2 migration');
     const migrated = loaded.save.state;
-    expect(loaded.save).toMatchObject({ schemaVersion: 3, revision: 4 });
+    expect(loaded.save).toMatchObject({ schemaVersion: 4, revision: 4 });
     expect(migrated).toMatchObject({ history: state.history, arr: state.arr, cash: state.cash, rng: state.rng, lastPlan: state.lastPlan });
     for (const { dueQuarter, arr } of state.cohorts) {
       expect(migrated.customers.filter((account) => account.dueQuarter === dueQuarter)
@@ -66,6 +66,28 @@ describe('local run persistence', () => {
     expect(next.lastResult?.review?.paid).toEqual(migrated.pendingCollections);
     expect(step(next).lastResult?.review?.paid).toEqual(next.pendingCollections);
     expect(decodeSave(JSON.stringify(makeSave(next, 5))).kind).toBe('ready');
+  });
+
+  it('migrates M3 without changing accounts, outstanding invoices, historical ledgers or existing RNG streams', () => {
+    const played = step(createGame(demoSeed, assumptions, { ...defaultCompany, pricing: 'usage-commit' }));
+    const { market, pipeline, deals, retention } = played.rng.streams;
+    const { personnel, ...lastResult } = played.lastResult!;
+    expect(personnel).toBeDefined();
+    const raw = JSON.stringify({ schemaVersion: 3, rulesetVersion: 'm3-na-v1', revision: 8,
+      state: { ...played, history: [lastResult], lastResult, rng: { ...played.rng, streams: { market, pipeline, deals, retention } } },
+    }, (key, value) => ['employees', 'candidates', 'ownerName', 'basePayroll', 'severance', 'headcount'].includes(key) ? undefined : value);
+    const loaded = decodeSave(raw);
+    if (loaded.kind !== 'ready') throw new Error(loaded.kind === 'invalid' ? loaded.message : 'Expected an M3 migration');
+    expect(loaded.save).toMatchObject({ schemaVersion: 4, rulesetVersion: 'm4-na-v1', revision: 8 });
+    expect(loaded.save.state).toMatchObject({
+      customers: played.customers, pendingCollections: played.pendingCollections,
+      arr: played.arr, cash: played.cash, rng: { streams: { market, pipeline, deals, retention } },
+    });
+    expect(loaded.save.state.lastResult?.ledger).toEqual(lastResult.ledger);
+    expect(loaded.save.state.employees).toEqual(createGame(demoSeed).employees);
+    expect(loaded.save.state.candidates.every(({ availableThrough }) => availableThrough === 2)).toBe(true);
+    expect(step(loaded.save.state).lastResult?.review?.paid).toEqual(played.pendingCollections);
+    expect(decodeSave(JSON.stringify(loaded.save))).toMatchObject({ kind: 'ready', save: loaded.save });
   });
 
   it('preserves an invalid save and rejects unsupported versions and broken accounting', () => {
