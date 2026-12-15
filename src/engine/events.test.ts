@@ -103,7 +103,7 @@ it('starts product pipeline uplift next quarter and expires it after two quarter
 it('offers product acceleration only while its first uplift fits in the run', () => {
   const opening = createGame(demoSeed);
   const eventFor = (quarter: number) => {
-    const rolls = [0.5, 0.8];
+    const rolls = [0.5, 0.84];
     return selectEvent({ ...opening, completedQuarter: quarter - 1 }, () => rolls.shift()!, assumptions.horizon);
   };
   expect(eventFor(19)?.kind).toBe('product');
