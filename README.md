@@ -2,7 +2,7 @@
 
 A browser strategy game about running the revenue organization of a venture-backed AI software company. Grow from $5M to $100M ARR over five years without running out of cash.
 
-**Status: M7 — Strategic events and financing.** Compare responses to competitive threats, retention risks, major deals, customer escalations, product releases, board pressure, and financing offers. The quarterly review shows how the board responded and tracks financing separately from operating cash flow. Existing saves retain their recorded history, including the regional results introduced in M6.
+**Status: M8 — Balance, accessibility and endgame.** Start with the setup guide, grow the company through 20 quarters, and review your final ARR, profitability, retention, team and financing in the career scorecard. Read the [reference strategies and seeded balance report](docs/BALANCE.md) for a reproducible win, solvent miss and bankruptcy.
 
 Your run saves to this browser; export a JSON backup to move it. M4 saves keep the current roster, with employees initially reporting to the CRO and no invented leadership history. Pre-M4 saves start with the opening roster; pre-M3 named accounts are reconstructed from renewal totals. EMEA hubs unlock after Q1 and APAC hubs after Q2.
 
