@@ -1,3 +1,4 @@
+import { legacyFixture } from './legacyFixture.test-helper';
 import { describe, expect, it } from 'vitest';
 import { assumptions, demoSeed } from '../engine/assumptions';
 import { defaultCompany } from '../engine/company';
@@ -34,17 +35,37 @@ describe('local run persistence', () => {
     expect(step(loaded.save.state)).toEqual(step(state));
   });
 
-  it('migrates the raw and versioned M1 states without changing the live simulation', () => {
-    const state = step(step(createGame(demoSeed)));
+  it('migrates raw and versioned M1 states with the same preserved opening position and deterministic replay', () => {
+    const state = legacyFixture(2);
     const { gameId, phase, completedQuarter, arr, cash, rng, nextId, opportunities, cohorts, lastResult } = state;
     const m1 = { gameId, phase, completedQuarter, arr, cash, rng, nextId, opportunities, cohorts, lastResult };
+    const turns = [];
     for (const serialized of [m1, { schemaVersion: 1, rulesetVersion: 'm1-na-v1', revision: 4, state: m1 }]) {
       const loaded = decodeSave(JSON.stringify(serialized));
       if (loaded.kind !== 'ready') throw new Error('Expected an M1 migration');
-      expect(loaded.save.state).toMatchObject({ ...m1, company: defaultCompany, history: [lastResult], lastPlan: null });
-      expect(step(loaded.save.state).lastResult).toEqual(step(state).lastResult);
-      expect(step(loaded.save.state).rng).toEqual(step(state).rng);
+      expect(loaded.save.state).toMatchObject({ gameId, phase, completedQuarter, arr, cash, rng,
+        nextId, opportunities, lastResult, company: defaultCompany, history: [lastResult], lastPlan: null });
+      turns.push(step(loaded.save.state));
     }
+    expect(turns[0]).toEqual(turns[1]);
+  });
+
+  it('migrates an M2 usage run without changing recorded history, renewing twice or losing its pending invoice', () => {
+    const state = legacyFixture(2, 'usage-commit');
+    const loaded = decodeSave(JSON.stringify({ schemaVersion: 2, rulesetVersion: 'm2-na-v1', revision: 4, state }));
+    if (loaded.kind !== 'ready') throw new Error('Expected an M2 migration');
+    const migrated = loaded.save.state;
+    expect(loaded.save).toMatchObject({ schemaVersion: 3, revision: 4 });
+    expect(migrated).toMatchObject({ history: state.history, arr: state.arr, cash: state.cash, rng: state.rng, lastPlan: state.lastPlan });
+    for (const { dueQuarter, arr } of state.cohorts) {
+      expect(migrated.customers.filter((account) => account.dueQuarter === dueQuarter)
+        .reduce((total, account) => total + account.arr, 0)).toBe(arr);
+    }
+    const next = step(migrated);
+    expect(next.lastResult?.collections).toBe(state.pendingCollections[0].cents);
+    expect(next.lastResult?.review?.paid).toEqual(migrated.pendingCollections);
+    expect(step(next).lastResult?.review?.paid).toEqual(next.pendingCollections);
+    expect(decodeSave(JSON.stringify(makeSave(next, 5))).kind).toBe('ready');
   });
 
   it('preserves an invalid save and rejects unsupported versions and broken accounting', () => {

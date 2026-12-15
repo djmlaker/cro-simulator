@@ -34,7 +34,7 @@ describe('company creation', () => {
     for (const game of [governance, copilot, newGame({ pricing: 'usage-commit', focus: { kind: 'geographic', region: 'APAC' } })]) {
       expect(game.arr).toBe(base.arr);
       expect(game.cash).toBe(base.cash);
-      expect(game.cohorts).toEqual(base.cohorts);
+      expect(game.customers).toEqual(base.customers);
       expect(game.opportunities).toEqual(base.opportunities);
     }
     expect(forecast(governance, plan(governance))!.base.newArr).toBeGreaterThan(forecast(base, plan(base))!.base.newArr);
@@ -74,7 +74,9 @@ it('derives opening, comparison and chart metrics from a single snapshot series'
   expect(rows[0]).toMatchObject({ arr: 500_000_000, cash: 2_000_000_000, valuation: 2_500_000_000, burn: null });
   expect(rows[2]).toMatchObject({
     arr: second.result.endArr, cash: second.result.endCash, growth: second.result.growth,
-    newBookings: second.result.newBookings, nrr: 1, churn: null, expansion: null,
+    newBookings: second.result.newBookings, nrr: second.result.nrr, grr: second.result.grr,
+    churn: Math.abs(second.result.ledger.find(({ source }) => source === 'churn')?.cents ?? 0),
+    expansion: second.result.ledger.find(({ source }) => source === 'expansion')?.cents ?? 0,
   });
   expect(rows[2].valuation).toBeGreaterThanOrEqual(2 * rows[2].arr);
   expect(rows[2].valuation).toBeLessThanOrEqual(15 * rows[2].arr);

@@ -4,10 +4,12 @@ import { assumptions } from './engine/assumptions';
 import { categories, focusLabel, pricingModels } from './engine/company';
 import type { Company } from './engine/company';
 import { dashboardHistory } from './engine/dashboard';
-import { advanceQuarter, createGame, forecast } from './engine/game';
+import { advanceQuarter, boardGoals, createGame, forecast } from './engine/game';
 import type { Forecast, Phase, QuarterResult } from './engine/game';
+import { Customers } from './features/Customers';
 import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
 import { dollars, percent } from './features/format';
+import { Qbr } from './features/Qbr';
 import { Setup } from './features/Setup';
 import { commitSave, decodeSave, loadSave, makeSave } from './persistence/save';
 import type { LoadedSave, SaveEnvelope } from './persistence/save';
@@ -36,6 +38,7 @@ function ForecastComparison({ baseline, paid, boost }: { baseline: Forecast; pai
         <tbody>
           <tr><th scope="row">Campaign cost</th><td>—</td><td>{wholeUsd.format(paid.campaignCost / 100)}</td></tr>
           <tr><th scope="row">New opportunities</th><td>{count(baseline.base.generated)}</td><td>{count(paid.base.generated)}</td></tr>
+          <tr><th scope="row">Closing ARR</th><td>{dollars(baseline.base.endArr)}</td><td>{dollars(paid.base.endArr)}</td></tr>
           <tr><th scope="row">Closing cash</th><td>{dollars(baseline.base.endCash)}</td><td>{dollars(paid.base.endCash)}</td></tr>
         </tbody>
       </table>
@@ -205,6 +208,9 @@ export function App() {
             </Group>
             {baseline && paid && game.phase === 'playing' ? (
               <>
+                <Text size="sm" c="var(--muted)" mt="sm">
+                  Board targets: close at or above {dollars(boardGoals(game.arr).arr)} ARR, burn no more than {dollars(boardGoals(game.arr).burn)}, and retain at least {percent(boardGoals(game.arr).retention)} net revenue.
+                </Text>
                 <div className="decision">
                   <Switch
                     label="Fund pipeline boost"
@@ -228,9 +234,13 @@ export function App() {
           <Title order={2} id="metrics-title">Operating metrics</Title>
           <DashboardMetrics row={rows[rows.length - 1]} />
         </section>
+        <div className="workspace-grid review-grid" key={game.gameId}>
+          <Customers game={game} />
+          <Qbr history={game.history} />
+        </div>
         <DashboardHistory rows={rows} />
         <Text component="footer" size="xs" c="var(--muted)" className="footnote">
-          Milestone 2 · Flat renewals · One run saves to this browser; export a backup before clearing site data.
+          One run saves to this browser; export a backup before clearing site data.
         </Text>
         </>
         )}

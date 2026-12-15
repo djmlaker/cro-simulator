@@ -1,0 +1,99 @@
+import { useState } from 'react';
+import { NativeSelect, Paper, Text, Title } from '@mantine/core';
+import { customerName } from '../engine/customers';
+import { retentionMovements } from '../engine/finance';
+import type { QuarterResult } from '../engine/game';
+import { dollars, percent, period } from './format';
+
+const retention = (value: number | null) => value === null ? '—' : percent(value);
+const amount = (cents: number) => `${cents < 0 ? '−' : ''}${dollars(Math.abs(cents))}`;
+const formatEstimate = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+
+export function Qbr({ history }: { history: QuarterResult[] }) {
+  const [selected, setSelected] = useState('');
+  const result = history.find(({ quarter }) => String(quarter) === selected) ?? history.at(-1);
+  return (
+    <Paper component="section" withBorder className="surface history" aria-labelledby="qbr-title">
+      <Text className="eyebrow">BOARD REVIEW</Text>
+      <Title order={2} id="qbr-title">Quarterly business review</Title>
+      {result ? <>
+        <NativeSelect label="Review quarter" value={selected} onChange={(event) => setSelected(event.currentTarget.value)}
+          data={[{ value: '', label: `Latest · ${period(history.at(-1)!.quarter)}` },
+            ...history.slice(0, -1).reverse().map(({ quarter }) => ({ value: String(quarter), label: period(quarter) }))]} />
+        <Review result={result} />
+      </> : <Text size="sm" c="var(--muted)">Close the first quarter to review actuals, the committed forecast, and board targets.</Text>}
+    </Paper>
+  );
+}
+
+function Review({ result }: { result: QuarterResult }) {
+  const { review, quarter, ledger } = result;
+  const { expansion, contraction, churn } = retentionMovements(ledger);
+  const bookRows: [string, number | null][] = [
+    ['Opening ARR', result.openingArr], ['New ARR', result.newArr], ['Expansion', review ? expansion : null],
+    ['Contraction', review ? -contraction : null], ['Churn', review ? -churn : null], ['Closing ARR', result.endArr],
+    ['Opening cash', result.openingCash], ['Invoice collections', result.collections],
+    ['Operating outflows', -result.outflows], ['Closing cash', result.endCash],
+  ];
+  return <>
+    {review ? <>
+      <Text className="close-note" size="sm">
+        {result.closedWon} of {result.eligibleDeals} eligible deals won, adding {dollars(result.newArr)} in new ARR.
+        {' '}Renewals added {dollars(expansion)} from expansion and offset growth by {dollars(contraction + churn)} from contraction and churn.
+        {' '}Signed bookings were {dollars(result.bookings)}; cash collected from due invoices was {dollars(result.collections)}.
+      </Text>
+      <Text size="sm">
+        {result.campaignCost > 0
+          ? `Pipeline boost cost ${dollars(result.campaignCost)} this quarter. The committed forecast estimated ${formatEstimate.format(review.planForecast.base.generated - review.baselineGenerated)} additional future opportunities versus no spend; it did not change this quarter’s win odds.`
+          : 'You did not fund the pipeline boost, so no campaign cost or pipeline uplift was applied.'}
+        {' '}The team generated {result.generated} opportunities for {period(result.generatedEligibleQuarter)}.
+      </Text>
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="Forecast and board scorecard">
+        <table className="comparison scorecard">
+          <caption>{period(quarter)} scorecard · Board confidence {review.confidence}/100</caption>
+          <thead><tr><th scope="col">Metric</th><th scope="col">Committed forecast</th><th scope="col">Actual</th><th scope="col">Board target</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Closing ARR</th><td>{dollars(review.planForecast.base.endArr)}</td><td>{dollars(result.endArr)}</td><Goal target={`≥ ${dollars(review.goals.arr)}`} met={result.endArr >= review.goals.arr} /></tr>
+            <tr><th scope="row">Net burn</th><td>{amount(review.planForecast.base.netBurn)}</td><td>{amount(result.netBurn)}</td><Goal target={`≤ ${dollars(review.goals.burn)}`} met={result.netBurn <= review.goals.burn} /></tr>
+            <tr><th scope="row">Closing cash</th><td>{dollars(review.planForecast.base.endCash)}</td><td>{dollars(result.endCash)}</td><td>—</td></tr>
+            <tr><th scope="row">Quarterly NRR</th><td>{retention(review.planForecast.base.nrr)}</td><td>{retention(result.nrr)}</td><Goal target={`≥ ${percent(review.goals.retention)}`} met={result.nrr === null ? null : result.nrr >= review.goals.retention} /></tr>
+            <tr><th scope="row">Quarterly GRR</th><td>—</td><td>{retention(result.grr)}</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </> : <Text size="sm" c="var(--muted)">This legacy quarter has financial results but no account-level retention, committed forecast or board review.</Text>}
+    <div className="table-scroll" tabIndex={0} role="region" aria-label="ARR and cash bridges">
+      <table className="comparison">
+        <caption>{period(quarter)} ARR and cash bridges</caption>
+        <tbody>{bookRows.map(([label, value]) => <tr key={label}><th scope="row">{label}</th><td>{value === null ? '—' : amount(value)}</td></tr>)}</tbody>
+      </table>
+    </div>
+    {review && <>
+      <details>
+        <summary>{review.renewals.length} renewal outcomes</summary>
+        <ul>{review.renewals.map((entry) => <li key={entry.accountId}>
+          {customerName(entry.accountId)} · {entry.outcome} · {dollars(entry.beforeArr)} → {dollars(entry.afterArr)}
+        </li>)}</ul>
+      </details>
+      <details>
+        <summary>{review.deals.length} named deal outcomes</summary>
+        <ul>{review.deals.map((deal) => <li key={deal.id}>
+          {customerName(`deal-${deal.id}`)} · {deal.won ? 'Won' : 'Not won'} · {dollars(deal.pricedArr)}
+        </li>)}</ul>
+      </details>
+      <details>
+        <summary>{review.issued.length} invoices issued · {review.paid.length} collected</summary>
+        <ul>{[...review.issued.map((invoice) => ({ ...invoice, status: 'Issued' })),
+          ...review.paid.map((invoice) => ({ ...invoice, status: 'Collected' }))].map((invoice) => <li key={`${invoice.status}:${invoice.accountId}:${invoice.signedQuarter}`}>
+          {invoice.status} · {invoice.accountId ? customerName(invoice.accountId) : 'Migrated aggregate invoice'} · {dollars(invoice.cents)} · due {period(invoice.dueQuarter)}
+        </li>)}</ul>
+      </details>
+    </>}
+  </>;
+}
+
+function Goal({ target, met }: { target: string; met: boolean | null }) {
+  return <td>{target}<br /><Text component="small" c={met === null ? 'var(--muted)' : met ? 'teal.3' : 'orange.3'}>
+    {met === null ? 'N/A' : met ? 'Met' : 'Missed'}
+  </Text></td>;
+}

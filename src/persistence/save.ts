@@ -1,10 +1,13 @@
 import { assumptions } from '../engine/assumptions';
 import { defaultCompany, isCompany, isRecord, pricingModels } from '../engine/company';
+import { accountsFromCohorts } from '../engine/customers';
+import type { Invoice } from '../engine/customers';
 import type { GameState, QuarterResult } from '../engine/game';
+import { createRng } from '../engine/rng';
 
 export const saveKey = 'cro-simulator:save';
-export const schemaVersion = 2;
-export const rulesetVersion = 'm2-na-v1';
+export const schemaVersion = 3;
+export const rulesetVersion = assumptions.version;
 const legacyRuleset = 'm1-na-v1';
 
 export interface SaveEnvelope {
@@ -31,12 +34,53 @@ const signed = (value: unknown): value is number => integer(value, Number.MIN_SA
 const list = (value: unknown): value is unknown[] => Array.isArray(value);
 const cashSources = ['collection', 'base', 'commission', 'support', 'delivery', 'core', 'campaign'];
 
+const accountId = (value: unknown): value is string => typeof value === 'string'
+  && /^(?:(?:opening|migrated)-[1-9]\d*-[1-9]\d*|deal-[1-9]\d*)$/.test(value) && value.length < 40;
+
+function isInvoice(value: unknown): value is Invoice {
+  return isRecord(value) && (value.accountId === null || accountId(value.accountId))
+    && integer(value.signedQuarter, 1, assumptions.horizon)
+    && integer(value.dueQuarter, value.signedQuarter, value.signedQuarter + 1) && integer(value.cents, 1);
+}
+
+function invoices(value: unknown): value is Invoice[] {
+  return list(value) && value.every(isInvoice)
+    && new Set(value.map((invoice) => `${invoice.accountId}:${invoice.signedQuarter}`)).size === value.length;
+}
+
+function validReview(value: unknown, quarter: number, bookings: number, collections: number, eligible: number, won: number) {
+  if (!isRecord(value)) return false;
+  const { planForecast, baselineGenerated, goals, confidence, renewals, deals, issued, paid } = value;
+  if (!(isRecord(planForecast) && integer(planForecast.campaignCost) && planForecast.eligibleDeals === eligible
+    && integer(planForecast.generatedEligibleQuarter, quarter + 1, quarter + 3)
+    && finite(baselineGenerated) && isRecord(goals) && integer(goals.arr) && integer(goals.burn)
+    && goals.retention === 0.97 && integer(confidence, 0, 100) && list(renewals) && list(deals)
+    && invoices(issued) && invoices(paid))) return false;
+  if (!['low', 'base', 'high'].every((key) => {
+    const scenario = planForecast[key];
+    return isRecord(scenario) && integer(scenario.newArr) && integer(scenario.endArr)
+      && signed(scenario.endCash) && signed(scenario.netBurn) && finite(scenario.generated)
+      && (scenario.nrr === null || finite(scenario.nrr));
+  })) return false;
+  return renewals.every((renewal) => isRecord(renewal) && accountId(renewal.accountId)
+    && integer(renewal.beforeArr, 1) && integer(renewal.afterArr)
+    && typeof renewal.outcome === 'string' && ['flat', 'expanded', 'contracted', 'churned'].includes(renewal.outcome))
+    && deals.length === eligible && deals.every((deal) => isRecord(deal) && integer(deal.id, 1)
+      && integer(deal.rep, 0, assumptions.reps - 1) && deal.eligibleQuarter === quarter
+      && integer(deal.estimatedArr, 1) && integer(deal.pricedArr, 1) && typeof deal.won === 'boolean')
+    && deals.filter((deal) => (deal as { won: boolean }).won).length === won
+    && issued.every((invoice) => invoice.accountId !== null && invoice.signedQuarter === quarter)
+    && issued.reduce((total, invoice) => total + invoice.cents, 0) === bookings
+    && paid.every((invoice) => invoice.dueQuarter === quarter)
+    && paid.reduce((total, invoice) => total + invoice.cents, 0) === collections;
+}
+
 function isQuarterResult(value: unknown): value is QuarterResult {
   if (!isRecord(value)) return false;
   const {
     quarter, openingArr, openingCash, endArr, endCash, newArr, growth, newBookings, renewalBookings, bookings,
     collections, netBurn, outflows, nrr, grr, ledger, eligibleDeals, closedWon, pipelineCoverage,
-    attainment, generated, generatedEligibleQuarter, campaignCost,
+    attainment, generated, generatedEligibleQuarter, campaignCost, review,
   } = value;
   if (!(integer(quarter, 1, assumptions.horizon) && integer(openingArr) && integer(openingCash)
     && integer(endArr) && signed(endCash) && integer(newArr) && finite(growth) && integer(newBookings)
@@ -50,34 +94,38 @@ function isQuarterResult(value: unknown): value is QuarterResult {
     if (!isRecord(entry) || !signed(entry.cents) || entry.cents === 0 || typeof entry.source !== 'string') return false;
     const { source, cents } = entry;
     const valid = entry.ledger === 'booking' ? (source === 'new' || source === 'renewal') && cents > 0
-      : entry.ledger === 'arr' ? source === 'new' && cents > 0
+      : entry.ledger === 'arr' ? (source === 'new' || (review !== undefined && source === 'expansion')) && cents > 0
+        || (review !== undefined && (source === 'contraction' || source === 'churn') && cents < 0)
       : entry.ledger === 'cash' && cashSources.includes(source) && (source === 'collection' ? cents > 0 : cents < 0);
     const key = `${entry.ledger}:${source}`;
     if (!valid || entries.has(key)) return false;
     entries.set(key, cents);
   }
   const posted = (key: string) => entries.get(key) ?? 0;
+  const retained = openingArr + posted('arr:expansion') + posted('arr:contraction') + posted('arr:churn');
   return posted('booking:new') === newBookings && posted('booking:renewal') === renewalBookings
     && bookings === newBookings + renewalBookings && posted('arr:new') === newArr && newArr === newBookings
-    && endArr === openingArr + newArr && newArr <= endArr && posted('cash:collection') === collections
+    && endArr === retained + newArr && newArr <= endArr && posted('cash:collection') === collections
     && posted('cash:campaign') === -campaignCost && outflows === -cashSources.slice(1)
       .reduce((sum, source) => sum + posted(`cash:${source}`), 0)
     && netBurn === outflows - collections && endCash === openingCash - netBurn
-    && nrr === (openingArr > 0 ? 1 : null) && grr === nrr;
+    && nrr === (openingArr > 0 ? retained / openingArr : null)
+    && grr === (openingArr > 0 ? (retained - posted('arr:expansion')) / openingArr : null)
+    && (review === undefined || validReview(review, quarter, bookings, collections, eligibleDeals, closedWon));
 }
 
 function isGameState(value: unknown): value is GameState {
   if (!isRecord(value)) return false;
   const {
     gameId, company, phase, completedQuarter, arr, cash, rng, nextId, opportunities,
-    cohorts, lastResult, lastPlan, history, pendingCollections,
+    customers, lastResult, lastPlan, history, pendingCollections,
   } = value;
   if (!(typeof gameId === 'string' && gameId.length > 0 && gameId.length <= 128 && isCompany(company)
     && integer(completedQuarter, 0, assumptions.horizon) && integer(arr) && signed(cash)
     && integer(nextId, 1) && isRecord(rng) && rng.algorithm === 'xorshift32-v1'
     && integer(rng.masterSeed, 0, 0xffffffff) && isRecord(rng.streams)
-    && ['market', 'pipeline', 'deals'].every((key) => integer((rng.streams as Record<string, unknown>)[key], 1, 0xffffffff))
-    && list(opportunities) && list(cohorts) && list(history) && list(pendingCollections))) return false;
+    && ['market', 'pipeline', 'deals', 'retention'].every((key) => integer((rng.streams as Record<string, unknown>)[key], 1, 0xffffffff))
+    && list(opportunities) && list(customers) && list(history) && invoices(pendingCollections))) return false;
   const expectedPhase = cash <= 0 ? 'bankrupt'
     : completedQuarter < assumptions.horizon ? 'playing' : arr >= assumptions.targetArr ? 'won' : 'missed-target';
   if (phase !== expectedPhase) return false;
@@ -90,18 +138,20 @@ function isGameState(value: unknown): value is GameState {
       || (opportunity.baseWin !== undefined && (!finite(opportunity.baseWin) || opportunity.baseWin < 0.05 || opportunity.baseWin > 0.80))) return false;
     ids.add(opportunity.id);
   }
-  const dueQuarters = new Set<number>();
+  const accountIds = new Set<string>();
   let activeArr = 0;
-  for (const cohort of cohorts) {
-    if (!isRecord(cohort) || !integer(cohort.dueQuarter, completedQuarter + 1, completedQuarter + assumptions.termQuarters)
-      || !integer(cohort.arr, 1) || dueQuarters.has(cohort.dueQuarter)) return false;
-    dueQuarters.add(cohort.dueQuarter);
-    activeArr += cohort.arr;
+  for (const customer of customers) {
+    if (!isRecord(customer) || !accountId(customer.id) || accountIds.has(customer.id)
+      || !finite(customer.adoption) || customer.adoption < 0 || customer.adoption > 1
+      || !integer(customer.arr) || (customer.arr === 0 ? customer.dueQuarter !== null
+        : !integer(customer.dueQuarter, completedQuarter + 1, completedQuarter + assumptions.termQuarters))) return false;
+    accountIds.add(customer.id);
+    activeArr += customer.arr;
   }
   if (activeArr !== arr) return false;
   let previous: QuarterResult | undefined;
   for (const row of history) {
-    if (!isQuarterResult(row) || (previous !== undefined && (row.quarter !== previous.quarter + 1
+    if (!isQuarterResult(row) || (previous?.review && !row.review) || (previous !== undefined && (row.quarter !== previous.quarter + 1
       || row.openingArr !== previous.endArr || row.openingCash !== previous.endCash))
       || (row.quarter === 1 && (row.openingArr !== assumptions.openingArr || row.openingCash !== assumptions.openingCash))) return false;
     previous = row;
@@ -114,30 +164,52 @@ function isGameState(value: unknown): value is GameState {
     || !isQuarterResult(lastResult) || !sameResult(previous, lastResult)) return false;
   if (lastPlan !== null && !(isRecord(lastPlan) && lastPlan.gameId === gameId && lastPlan.targetQuarter === completedQuarter
     && typeof lastPlan.boostPipeline === 'boolean' && lastPlan.boostPipeline === (previous.campaignCost > 0))) return false;
-  return pricingModels[company.pricing].lag > 0 && previous.bookings > 0
-    ? pendingCollections.length === 1 && isRecord(pendingCollections[0])
-      && pendingCollections[0].dueQuarter === completedQuarter + 1 && pendingCollections[0].cents === previous.bookings
-    : pendingCollections.length === 0;
+  const lag = pricingModels[company.pricing].lag;
+  return lag === 0 ? pendingCollections.length === 0
+    : pendingCollections.every((invoice) => invoice.signedQuarter === completedQuarter
+      && invoice.dueQuarter === completedQuarter + lag && (invoice.accountId === null || accountIds.has(invoice.accountId)))
+      && (previous.review ? sameResult(previous.review.issued, pendingCollections)
+        : pendingCollections.length <= 1 && (pendingCollections[0]?.cents ?? 0) === previous.bookings);
 }
 
-function sameResult(a: QuarterResult, b: QuarterResult) {
-  const fields = Object.keys(a) as (keyof QuarterResult)[];
-  return fields.every((key) => key === 'ledger' ? a.ledger.length === b.ledger.length
-    && a.ledger.every((entry, index) => {
-      const other = b.ledger[index];
-      return entry.ledger === other.ledger && entry.source === other.source && entry.cents === other.cents;
-    }) : a[key] === b[key]);
+function sameResult(a: unknown, b: unknown): boolean {
+  if (list(a)) return list(b) && a.length === b.length && a.every((entry, index) => sameResult(entry, b[index]));
+  if (isRecord(a)) return isRecord(b) && Object.keys(a).length === Object.keys(b).length
+    && Object.keys(a).every((key) => Object.hasOwn(b, key) && sameResult(a[key], b[key]));
+  return a === b;
 }
 
 export function makeSave(state: GameState, revision: number): SaveEnvelope {
   return { schemaVersion, rulesetVersion, revision, state };
 }
 
-function migrateLegacy(value: Record<string, unknown>, revision: number) {
+function migrateLegacy(value: Record<string, unknown>, revision: number, m1: boolean) {
+  const { cohorts, pendingCollections, rng, completedQuarter, ...rest } = value;
+  if (!(list(cohorts) && isRecord(rng) && integer(rng.masterSeed, 0, 0xffffffff) && isRecord(rng.streams)
+    && integer(completedQuarter, 0, assumptions.horizon))) return null;
+  const validCohorts: { dueQuarter: number; arr: number }[] = [];
+  for (const cohort of cohorts) {
+    if (!isRecord(cohort) || !integer(cohort.dueQuarter, completedQuarter + 1, completedQuarter + assumptions.termQuarters)
+      || !integer(cohort.arr, 1, assumptions.tamArr) || validCohorts.some((row) => row.dueQuarter === cohort.dueQuarter)) return null;
+    validCohorts.push({ dueQuarter: cohort.dueQuarter, arr: cohort.arr });
+  }
+  const pending: Invoice[] = [];
+  if (!m1) {
+    if (!list(pendingCollections) || pendingCollections.length > 1) return null;
+    for (const entry of pendingCollections) {
+      if (!isRecord(entry) || entry.dueQuarter !== completedQuarter + 1 || !integer(entry.cents, 1)) return null;
+      pending.push({ accountId: null, signedQuarter: completedQuarter, dueQuarter: entry.dueQuarter, cents: entry.cents });
+    }
+  }
   const last = value.lastResult;
+  const history = m1 ? (last === null ? [] : [last]) : value.history;
+  if (!list(history) || history.some((row) => !isRecord(row) || row.review !== undefined)) return null;
   return {
     schemaVersion, rulesetVersion, revision,
-    state: { ...value, company: defaultCompany, pendingCollections: [], lastPlan: null, history: last === null ? [] : [last] },
+    state: { ...rest, ...(m1 && { company: defaultCompany, lastPlan: null }), history, completedQuarter,
+      rng: { ...rng, streams: { ...rng.streams, retention: createRng(rng.masterSeed).streams.retention } },
+      customers: accountsFromCohorts(validCohorts, assumptions, completedQuarter === 0 ? 'opening' : 'migrated'),
+      pendingCollections: pending },
   };
 }
 
@@ -150,16 +222,17 @@ export function decodeSave(raw: string): LoadedSave {
     return invalid('This save is not valid JSON.');
   }
   if (!isRecord(value)) return invalid('This save does not contain a valid run.');
-  let candidate = value;
+  let candidate: Record<string, unknown> | null = value;
   if (!Object.hasOwn(value, 'schemaVersion') && typeof value.gameId === 'string' && value.gameId.startsWith(`${legacyRuleset}:`)) {
-    candidate = migrateLegacy(value, 0);
-  } else if (value.schemaVersion === 1 && value.rulesetVersion === legacyRuleset && isRecord(value.state)) {
+    candidate = migrateLegacy(value, 0, true);
+  } else if (((value.schemaVersion === 1 && value.rulesetVersion === legacyRuleset)
+    || (value.schemaVersion === 2 && value.rulesetVersion === 'm2-na-v1')) && isRecord(value.state)) {
     if (!integer(value.revision, 0, Number.MAX_SAFE_INTEGER - 1)) return invalid('This save has an invalid revision.');
-    candidate = migrateLegacy(value.state, value.revision);
+    candidate = migrateLegacy(value.state, value.revision, value.schemaVersion === 1);
   } else if (value.schemaVersion !== schemaVersion || value.rulesetVersion !== rulesetVersion) {
     return invalid('This save uses an unsupported schema or ruleset.');
   }
-  if (!integer(candidate.revision, 0, Number.MAX_SAFE_INTEGER - 1) || !isGameState(candidate.state)) {
+  if (!candidate || !integer(candidate.revision, 0, Number.MAX_SAFE_INTEGER - 1) || !isGameState(candidate.state)) {
     return invalid('This save has invalid or inconsistent run data.');
   }
   return { kind: 'ready', raw, save: makeSave(candidate.state, candidate.revision) };

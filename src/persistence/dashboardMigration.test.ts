@@ -5,6 +5,7 @@ import { advanceQuarter, createGame } from '../engine/game';
 import type { GameState } from '../engine/game';
 import { historyGapNote } from '../features/format';
 import { decodeSave } from './save';
+import { legacyFixture } from './legacyFixture.test-helper';
 
 function play(initial: GameState, count: number) {
   let state = initial;
@@ -18,7 +19,7 @@ function play(initial: GameState, count: number) {
   return state;
 }
 
-function migrateM1(state: GameState) {
+function migrateM1(state: ReturnType<typeof legacyFixture>) {
   const { gameId, phase, completedQuarter, arr, cash, rng, nextId, opportunities, cohorts, lastResult } = state;
   const raw = JSON.stringify({ gameId, phase, completedQuarter, arr, cash, rng, nextId, opportunities, cohorts, lastResult });
   const loaded = decodeSave(raw);
@@ -27,9 +28,9 @@ function migrateM1(state: GameState) {
 }
 
 it('recovers the prior-year close from the first retained opening when enough quarters are known', () => {
-  const q5 = play(createGame(demoSeed), 5);
-  const fullQ8 = play(q5, 3);
+  const q5 = legacyFixture(5);
   const migratedQ8 = play(migrateM1(q5), 3);
+  const fullQ8 = { ...migratedQ8, history: [...q5.history.slice(0, -1), ...migratedQ8.history] };
   const history = dashboardHistory(migratedQ8);
 
   expect(history.map(({ quarter }) => quarter)).toEqual([0, 5, 6, 7, 8]);
@@ -39,7 +40,7 @@ it('recovers the prior-year close from the first retained opening when enough qu
 });
 
 it('uses available net burn and net new ARR before the migrated history has four quarters', () => {
-  const migratedQ5 = migrateM1(play(createGame(demoSeed), 5));
+  const migratedQ5 = migrateM1(legacyFixture(5));
   const result = migratedQ5.history[0];
   const row = dashboardHistory(migratedQ5).at(-1)!;
 
@@ -52,7 +53,7 @@ it('uses available net burn and net new ARR before the migrated history has four
 
 it('describes both retained and newly recorded quarters in the migrated history notice', () => {
   const q3 = play(createGame(demoSeed), 3);
-  const migratedQ3 = migrateM1(q3);
+  const migratedQ3 = migrateM1(legacyFixture(3));
 
   expect(historyGapNote(dashboardHistory(migratedQ3))).toBe('M1 did not save results for Q1–Q2. Showing Opening and Q3.');
   expect(historyGapNote(dashboardHistory(play(migratedQ3, 1))))

@@ -11,7 +11,7 @@ const focusOptions = {
 type FocusKind = keyof typeof focusOptions;
 const descriptions: Record<Company['category'], string> = {
   'agent-platform': 'Qualify 8% more opportunities.',
-  'vertical-copilot': 'Customer adoption bonus unlocks with the M3 customer model; no category bonus yet.',
+  'vertical-copilot': 'Adds 2.5 percentage points to existing customer adoption each quarter.',
   'ai-governance': 'Gain 2 percentage points of win probability.',
 };
 const billing: Record<Company['pricing'], string> = {
