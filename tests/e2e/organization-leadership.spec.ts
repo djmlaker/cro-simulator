@@ -5,10 +5,12 @@ import { makeSave, saveKey, serializeSave } from '../../src/persistence/save';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } } });
 
-test('removes a departing manager from reporting options and blocks a conflicting queued edit', async ({ page }) => {
+test('drops reporting edits to a departing manager and lets the rep be reassigned', async ({ page }) => {
   const state = createGame(2025);
   const leader = state.employees.find(({ role }) => role === 'SE')!;
   leader.role = 'FrontlineManager';
+  const otherLeader = state.employees.find(({ role }) => role === 'CSM')!;
+  otherLeader.role = 'FrontlineManager';
   state.pendingEvent = { kind: 'attrition', quarter: 1, subject: leader.id };
   await page.addInitScript(({ key, raw }) => localStorage.setItem(key, raw),
     { key: saveKey, raw: serializeSave(makeSave(state, 1)) });
@@ -21,12 +23,17 @@ test('removes a departing manager from reporting options and blocks a conflictin
   await expect(managerOption).toHaveCount(1);
   await reportsTo.selectOption(String(leader.id));
   await page.getByRole('button', { name: 'Queue reporting change' }).click();
+  const queuedEdit = page.getByRole('button', { name: `Remove change reporting for ${rep}` });
+  await expect(queuedEdit).toBeVisible();
   await page.getByRole('radio', { name: 'Accept departure' }).check();
   await expect(managerOption).toHaveCount(0);
-  await expect(page.getByText('Remove or redirect queued reporting changes to the departing manager.')).toBeVisible();
+  await expect(reportsTo).toHaveValue('player');
+  await expect(queuedEdit).toHaveCount(0);
   const advance = page.getByRole('button', { name: 'Advance quarter' });
-  await expect(advance).toBeDisabled();
-  await page.getByRole('button', { name: `Remove change reporting for ${rep}` }).click();
+  await expect(advance).toBeEnabled();
+  await reportsTo.selectOption(String(otherLeader.id));
+  await page.getByRole('button', { name: 'Queue reporting change' }).click();
+  await expect(queuedEdit).toBeVisible();
   await expect(advance).toBeEnabled();
   await advance.click();
   await expect(page.getByText(`Voluntary departures: ${leader.name}.`, { exact: false })).toBeVisible();
