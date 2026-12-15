@@ -18,7 +18,7 @@ export interface Opportunity {
   baseWin?: number;
 }
 
-interface DealResult extends Opportunity { won: boolean; pricedArr: number }
+export interface DealResult extends Opportunity { won: boolean; pricedArr: number }
 
 export interface QuarterPlan {
   gameId: string;

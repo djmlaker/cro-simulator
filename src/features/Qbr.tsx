@@ -3,6 +3,7 @@ import { NativeSelect, Paper, Text, Title } from '@mantine/core';
 import { customerName } from '../engine/customers';
 import { retentionMovements } from '../engine/finance';
 import type { QuarterResult } from '../engine/game';
+import { DealDetail } from './DealDetail';
 import { dollars, percent, period } from './format';
 
 const retention = (value: number | null) => value === null ? '—' : percent(value);
@@ -78,7 +79,7 @@ function Review({ result }: { result: QuarterResult }) {
       <details>
         <summary>{review.deals.length} named deal outcomes</summary>
         <ul>{review.deals.map((deal) => <li key={deal.id}>
-          {customerName(`deal-${deal.id}`)} · {deal.won ? 'Won' : 'Not won'} · {dollars(deal.pricedArr)}
+          <DealDetail deal={deal} quarter={quarter} />
         </li>)}</ul>
       </details>
       <details>

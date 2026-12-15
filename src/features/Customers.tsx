@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { NativeSelect, Paper, Text, Title } from '@mantine/core';
 import { customerName } from '../engine/customers';
-import type { GameState } from '../engine/game';
+import type { GameState, Opportunity } from '../engine/game';
+import { DealDetail } from './DealDetail';
 import { dollars, percent, period } from './format';
 
 export function Customers({ game }: { game: GameState }) {
@@ -9,6 +10,7 @@ export function Customers({ game }: { game: GameState }) {
   const account = game.customers.find(({ id }) => id === selected) ?? game.customers[0];
   const quarter = game.completedQuarter + 1;
   const deals = game.phase === 'playing' ? game.opportunities.filter((deal) => deal.eligibleQuarter === quarter) : [];
+  const futureDeals = game.phase === 'playing' ? game.opportunities.filter((deal) => deal.eligibleQuarter > quarter) : [];
   const active = game.customers.filter(({ dueQuarter }) => dueQuarter !== null);
   const lastRenewal = account && game.history.flatMap(({ review, quarter }) =>
     (review?.renewals ?? []).filter(({ accountId }) => accountId === account.id).map((renewal) => ({ ...renewal, quarter }))).at(-1);
@@ -32,16 +34,25 @@ export function Customers({ game }: { game: GameState }) {
       </>}
       <details>
         <summary>{deals.length} named deals eligible {game.phase === 'playing' ? `in ${period(quarter)}` : 'in the next turn'}</summary>
-        {deals.length > 0 && <div className="table-scroll" tabIndex={0} role="region" aria-label="Eligible deals">
-          <table className="comparison">
-            <thead><tr><th scope="col">Prospect</th><th scope="col">Owner</th><th scope="col">Base ARR</th></tr></thead>
-            <tbody>{deals.map((deal) => (
-              <tr key={deal.id}><th scope="row">{customerName(`deal-${deal.id}`)}</th><td>AE {deal.rep + 1}</td><td>{dollars(deal.estimatedArr)}</td></tr>
-            ))}</tbody>
-          </table>
-        </div>}
+        {deals.length > 0 && <DealTable deals={deals} quarter={quarter} label="Eligible deals" />}
       </details>
+      {futureDeals.length > 0 && <details>
+        <summary>{futureDeals.length} named deals in future quarters</summary>
+        <DealTable deals={futureDeals} quarter={quarter} label="Future deals" />
+      </details>}
       <Text size="sm" c="var(--muted)">Open invoices: {game.pendingCollections.length} · {dollars(game.pendingCollections.reduce((sum, invoice) => sum + invoice.cents, 0))}</Text>
     </Paper>
   );
+}
+
+function DealTable({ deals, quarter, label }: { deals: Opportunity[]; quarter: number; label: string }) {
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
+    <table className="comparison">
+      <thead><tr><th scope="col">Prospect</th><th scope="col">Owner</th><th scope="col">Base ARR</th></tr></thead>
+      <tbody>{deals.map((deal) => (
+        <tr key={deal.id}><th scope="row"><DealDetail deal={deal} quarter={quarter} /></th>
+          <td>AE {deal.rep + 1}</td><td>{dollars(deal.estimatedArr)}</td></tr>
+      ))}</tbody>
+    </table>
+  </div>;
 }

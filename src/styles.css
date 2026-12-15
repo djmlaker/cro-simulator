@@ -110,6 +110,10 @@ body {
 .review-grid { margin-block: 1rem; align-items: start; }
 .review-grid :is(details, dl, .close-note) { margin-block: .85rem; }
 .review-grid summary { cursor: pointer; }
+.review-grid .deal-detail { margin: 0; }
+.deal-detail dl { color: var(--muted); font-weight: 400; }
+.deal-detail dl > div { display: flex; gap: .5rem; }
+.deal-detail dd { margin: 0; }
 .timelines { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .timeline { min-width: 0; background: #111a1d; border: 1px solid var(--border); border-radius: .6rem; padding: .75rem; }
 .timeline h3 { font-size: .95rem; margin-bottom: .3rem; }
