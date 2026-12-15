@@ -118,10 +118,16 @@ export function App() {
   const copy = event && eventCopy[event.kind];
   const choiceFor = (optionId: EventChoice['optionId']): EventChoice | undefined =>
     event ? { eventId: eventId(quarter, event.kind), optionId } : undefined;
-  const plan = game ? { gameId: game.gameId, targetQuarter: quarter, actions, openHubs,
-    ...(response && { eventChoice: choiceFor(response) }) } : null;
-  const preview = (optionId: EventChoice['optionId']) => game && plan
-    ? forecast(game, { ...plan, actions: actionsForResponse(actions, choiceFor(optionId)), eventChoice: choiceFor(optionId) }) : null;
+  const choice = response && choiceFor(response);
+  const departing = departingEmployeeId(event, choice);
+  const effectiveActions = actionsForDeparture(actions, departing);
+  const plan = game ? { gameId: game.gameId, targetQuarter: quarter, actions: effectiveActions, openHubs,
+    ...(choice && { eventChoice: choice }) } : null;
+  const preview = (optionId: EventChoice['optionId']) => {
+    if (!game || !plan) return null;
+    const eventChoice = choiceFor(optionId);
+    return forecast(game, { ...plan, actions: actionsForDeparture(actions, departingEmployeeId(event, eventChoice)), eventChoice });
+  };
   const decline = preview('decline');
   const respond = event ? preview('respond') : null;
   const selected = event ? response === 'respond' ? respond : response === 'decline' ? decline : null : decline;
@@ -137,15 +143,24 @@ export function App() {
   const rows = game ? dashboardHistory(game) : null;
   const showSetup = setup || !game;
 
-  function actionsForResponse(queued: PersonnelAction[], choice?: EventChoice) {
-    const departing = departingEmployeeId(event, choice);
-    return departing === null ? queued : queued.filter((action) => action.kind !== 'report' || action.managerId !== departing);
+  function actionsForDeparture(queued: PersonnelAction[], departing: number | null) {
+    return queued.filter((action) => !reportsToDeparting(action, departing));
   }
 
-  function chooseResponse(optionId: EventChoice['optionId']) {
-    const choice = choiceFor(optionId);
-    setActions((queued) => actionsForResponse(queued, choice));
-    setResponse(optionId);
+  function reportsToDeparting(action: PersonnelAction, employeeId: number | null) {
+    return action.kind === 'report' && action.managerId === employeeId;
+  }
+
+  function updateActions(next: PersonnelAction[]) {
+    if (departing === null) {
+      setActions(next);
+      return;
+    }
+    const updatedReports = new Set(next.filter((action) => action.kind === 'report').map(({ id }) => id));
+    setActions((queued) => [
+      ...queued.filter((action) => next.includes(action) || (reportsToDeparting(action, departing) && !updatedReports.has(action.id))),
+      ...next.filter((action) => !queued.includes(action)),
+    ]);
   }
 
   function persist(next: SaveEnvelope) {
@@ -263,10 +278,10 @@ export function App() {
                   <legend>{copy[0]}{event.kind === 'fundraising' && ` · ${dollars(event.amount)}`}</legend>
                   <Text size="sm">Target: {target}</Text>
                   <div><label><input type="radio" name="event" checked={response === 'decline'} disabled={!decline}
-                    onChange={() => chooseResponse('decline')} /> {copy[2]}</label>
-                    <Text size="sm" c="var(--muted)">{copy[4]}{event.kind === 'attrition' && ' Any queued reporting changes to this employee are removed.'}</Text></div>
+                    onChange={() => setResponse('decline')} /> {copy[2]}</label>
+                    <Text size="sm" c="var(--muted)">{copy[4]}{event.kind === 'attrition' && ' Queued reporting changes to this employee are ignored while this response is selected.'}</Text></div>
                   <div><label><input type="radio" name="event" checked={response === 'respond'} disabled={!respond}
-                    onChange={() => chooseResponse('respond')} /> {copy[1]}{copy[5] > 0 && ` · ${dollars(copy[5])}`}</label>
+                    onChange={() => setResponse('respond')} /> {copy[1]}{copy[5] > 0 && ` · ${dollars(copy[5])}`}</label>
                     <Text size="sm" c="var(--muted)">{copy[3]}{!respond && ' Unavailable with the current plan.'}</Text></div>
                 </fieldset> : <Text size="sm" my="sm">No strategic event this quarter.</Text>}
                 {funding.length > 0 && <Text size="sm" my="sm">
@@ -275,7 +290,7 @@ export function App() {
                 </Text>}
                 <ForecastComparison options={copy ? [{ label: copy[2], preview: decline }, { label: copy[1], preview: respond }]
                   : [{ label: 'Current plan', preview: decline }]} selected={selected} />
-                <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {actions.length + openHubs.length} queued</Text>
+                <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {effectiveActions.length + openHubs.length} queued</Text>
                 {needsResponse && <Text id="event-response-required" size="sm" mb="xs">Choose a response to the strategic event before advancing.</Text>}
                 <Button color="teal" disabled={!!pending || !selected} aria-describedby={needsResponse ? 'event-response-required' : undefined}
                   onClick={advance}>Advance quarter</Button>
@@ -291,13 +306,13 @@ export function App() {
         </section>
         <Expansion game={game} openings={openHubs} blocked={!!pending} projection={projection}
           onOpenings={(next) => {
-            setActions(actions.filter((action) => action.kind !== 'assign'
+            setActions((queued) => queued.filter((action) => action.kind !== 'assign'
               || !openHubs.includes(territoryRegion(action.territory)) || next.includes(territoryRegion(action.territory))));
             setOpenHubs(next);
           }} />
-        <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={actions} openings={openHubs}
-          projection={projection} onActions={setActions} blocked={!!pending} />
-        <Organization key={`${game.gameId}:${quarter}:org`} game={game} plan={plan!} blocked={!!pending} onActions={setActions} />
+        <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={effectiveActions} openings={openHubs}
+          projection={projection} onActions={updateActions} blocked={!!pending} />
+        <Organization key={`${game.gameId}:${quarter}:org`} game={game} plan={plan!} blocked={!!pending} onActions={updateActions} />
         <div className="workspace-grid review-grid" key={game.gameId}>
           <Customers game={game} />
           <Qbr history={game.history} />

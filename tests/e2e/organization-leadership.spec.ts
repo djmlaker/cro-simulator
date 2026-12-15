@@ -29,7 +29,7 @@ test('keeps the employee in staffing, payroll and leadership forecasts until dep
   await expect(reports).toHaveText('4 / 5');
 });
 
-test('drops reporting edits to a departing manager and lets the rep be reassigned', async ({ page }) => {
+test('pauses reporting to a departing manager, restores it on retention, and lets the rep be reassigned', async ({ page }) => {
   const state = createGame(2025);
   const leader = state.employees.find(({ role }) => role === 'SE')!;
   leader.role = 'FrontlineManager';
@@ -49,15 +49,27 @@ test('drops reporting edits to a departing manager and lets the rep be reassigne
   await page.getByRole('button', { name: 'Queue reporting change' }).click();
   const queuedEdit = page.getByRole('button', { name: `Remove change reporting for ${rep}` });
   await expect(queuedEdit).toBeVisible();
-  await page.getByRole('radio', { name: 'Accept departure' }).check();
+  const depart = page.getByRole('radio', { name: 'Accept departure' });
+  const retain = page.getByRole('radio', { name: /Pay retention bonus/ });
+  await depart.check();
   await expect(managerOption).toHaveCount(0);
   await expect(reportsTo).toHaveValue('player');
   await expect(queuedEdit).toHaveCount(0);
   const advance = page.getByRole('button', { name: 'Advance quarter' });
   await expect(advance).toBeEnabled();
+  await retain.check();
+  await expect(managerOption).toHaveCount(1);
+  await expect(reportsTo).toHaveValue(String(leader.id));
+  await expect(queuedEdit).toBeVisible();
+  await depart.check();
+  await expect(reportsTo).toHaveValue('player');
+  await expect(queuedEdit).toHaveCount(0);
   await reportsTo.selectOption(String(otherLeader.id));
   await page.getByRole('button', { name: 'Queue reporting change' }).click();
   await expect(queuedEdit).toBeVisible();
+  await retain.check();
+  await expect(reportsTo).toHaveValue(String(otherLeader.id));
+  await depart.check();
   await expect(advance).toBeEnabled();
   await advance.click();
   await expect(page.getByText(`Voluntary departures: ${leader.name}.`, { exact: false })).toBeVisible();
