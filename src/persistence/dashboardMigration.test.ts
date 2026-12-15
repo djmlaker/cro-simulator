@@ -36,3 +36,15 @@ it('recovers the prior-year close from the first retained opening when enough qu
   expect(history.at(-1)?.growthYear).toBeCloseTo(fullQ8.arr / q5.lastResult!.openingArr - 1);
   expect(history.at(-1)?.valuation).toBe(dashboardHistory(fullQ8).at(-1)?.valuation);
 });
+
+it('uses available net burn and net new ARR before the migrated history has four quarters', () => {
+  const migratedQ5 = migrateM1(play(createGame(demoSeed), 5));
+  const result = migratedQ5.history[0];
+  const row = dashboardHistory(migratedQ5).at(-1)!;
+
+  expect(migratedQ5.history).toHaveLength(1);
+  expect(result.netBurn).toBeLessThan(0);
+  expect(result.endArr - result.openingArr).toBeGreaterThan(0);
+  expect(row.growthYear).toBeNull();
+  expect(row.valuation).toBe(result.endArr * 5);
+});

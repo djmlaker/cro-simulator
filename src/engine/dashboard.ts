@@ -25,7 +25,7 @@ export function dashboardHistory(state: GameState, config = assumptions) {
       ? recent.reduce((product, period) => product * (period.nrr ?? 1), 1) ** (4 / recent.length)
       : 1;
     const change = endArr - first.openingArr;
-    const burnMultiple = hasTrailingHistory && change > 0
+    const burnMultiple = change > 0
       ? recent.reduce((sum, period) => sum + period.netBurn, 0) / change : 4;
     const revenue = endArr / 4;
     const operatingMargin = revenue > 0 ? (revenue - result.outflows) / revenue : null;
