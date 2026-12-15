@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { demoSeed } from './assumptions';
+import { assumptions, demoSeed } from './assumptions';
 import { confidenceOf, eventId, offerAmount, selectEvent } from './events';
 import type { EventChoice, StrategicEvent } from './events';
 import { advanceQuarter, createGame, forecast } from './game';
@@ -28,12 +28,12 @@ it('selects at most one weighted eligible event using the separate seeded stream
   expect(createGame(2110)).toEqual(createGame(2110));
   expect(createGame(demoSeed).pendingEvent?.kind).toBe('escalation');
   const opening = createGame(demoSeed);
-  expect(selectEvent(opening, () => 0.7)).toBeNull();
+  expect(selectEvent(opening, () => 0.7, assumptions.horizon)).toBeNull();
   const q2 = close(withoutEvent(opening)).state;
   const state = { ...q2, cash: 2_000_000_000, lastResult: null };
   const pick = (roll: number, source = state) => {
     const values = [0.69, roll];
-    return selectEvent(source, () => values.shift()!);
+    return selectEvent(source, () => values.shift()!, assumptions.horizon);
   };
   expect([0.01, 0.17, 0.30, 0.46, 0.62, 0.74, 0.90].map((roll) => pick(roll)?.kind))
     .toEqual(['competition', 'attrition', 'major-deal', 'escalation', 'fundraising', 'product', 'board']);
@@ -100,6 +100,19 @@ it('starts product pipeline uplift next quarter and expires it after two quarter
   expect(next.initiatives).toEqual([]);
 });
 
+it('offers product acceleration only while its first uplift fits in the run', () => {
+  const opening = createGame(demoSeed);
+  const eventFor = (quarter: number) => {
+    const rolls = [0.5, 0.8];
+    return selectEvent({ ...opening, completedQuarter: quarter - 1 }, () => rolls.shift()!, assumptions.horizon);
+  };
+  expect(eventFor(19)?.kind).toBe('product');
+  expect(eventFor(20)?.kind).toBe('board');
+  const obsolete = withEvent({ ...opening, completedQuarter: 19 }, { kind: 'product', quarter: 20 });
+  expect(forecast(obsolete, plan(obsolete, 'respond'))).toBeNull();
+  expect(advanceQuarter(obsolete, plan(obsolete, 'respond'))).toEqual({ error: 'The accelerated release would arrive after the final quarter.' });
+});
+
 it('targets only the featured deal with the price and win changes', () => {
   const opening = createGame(demoSeed);
   const deal = opening.opportunities[0];
@@ -160,7 +173,7 @@ it('updates and clamps board confidence and prioritizes pressure instead of rout
   expect(preview(q3)).toEqual(preview({ ...q3, initiatives: [] }));
   const withConfidence = (confidence: number) => ({ ...q2, cash: 100_000_000_000,
     lastResult: { ...accepted.result, review: { ...accepted.result.review!, confidence } } });
-  expect(selectEvent(withConfidence(44), () => 0.99)?.kind).toBe('board');
+  expect(selectEvent(withConfidence(44), () => 0.99, assumptions.horizon)?.kind).toBe('board');
   const low = close(withEvent(withConfidence(0), { kind: 'board', quarter: 2 }));
   expect(confidenceOf(low.state)).toBe(0);
   expect(low.state.phase).toBe('playing');
@@ -174,7 +187,7 @@ it('offers confidence tiers six turns apart and posts financing once before bank
   expect(offerAmount(99, 8, 2)).toBe(2_500_000_000);
   const first = close(withoutEvent(createGame(demoSeed)), 'decline', 0);
   const state = { ...first.state, cash: 1, lastResult: { ...first.result, netBurn: 100_000_000 } };
-  const pending = selectEvent(state, () => 0.99);
+  const pending = selectEvent(state, () => 0.99, assumptions.horizon);
   expect(pending?.kind).toBe('fundraising');
   const offering = { ...state, pendingEvent: pending };
   const refuse = close(offering);
@@ -186,6 +199,6 @@ it('offers confidence tiers six turns apart and posts financing once before bank
   expect(rescue.result).toMatchObject({ endArr: refuse.result.endArr, bookings: refuse.result.bookings, netBurn: refuse.result.netBurn });
   expect(rescue.result.endCash).toBe(refuse.result.endCash + cash);
   expect(rescue.result.ledger.filter(({ source }) => source === 'financing')).toEqual([{ ledger: 'cash', source: 'financing', cents: cash }]);
-  expect(selectEvent({ ...rescue.state, cash: 1 }, () => 0.99)?.kind).toBe('board');
+  expect(selectEvent({ ...rescue.state, cash: 1 }, () => 0.99, assumptions.horizon)?.kind).toBe('board');
   expect(close(withoutEvent(rescue.state)).result.financing).toBe(0);
 });

@@ -397,9 +397,10 @@ export function decodeSave(raw: string): LoadedSave {
   const { state, revision } = candidate;
   if (legacy) {
     const { state: rng, draw } = createDraws(state.rng);
-    state.pendingEvent = selectEvent(state, () => draw('events'));
+    state.pendingEvent = selectEvent(state, () => draw('events'), assumptions.horizon);
     state.rng = rng;
   }
+  if (state.pendingEvent?.kind === 'product' && state.pendingEvent.quarter === assumptions.horizon) state.pendingEvent = null;
   if (fromM4) {
     const cro = organization(state.employees, state.completedQuarter + 1).leaders.get('player')!;
     const effect = cro.overload > 0

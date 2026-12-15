@@ -199,6 +199,14 @@ describe('local run persistence', () => {
     expect(decodeSave(serializeSave(makeSave(step(migrated.save.state), 4))).kind).toBe('ready');
   });
 
+  it('clears an already-saved Q20 product offer without changing prior results', () => {
+    const save = recruitMidMarket(19, 3, false);
+    const state: GameState = { ...save.state, pendingEvent: { kind: 'product', quarter: 20 } };
+    const loaded = decodeSave(serializeSave(makeSave(state, save.revision)));
+    if (loaded.kind !== 'ready') throw new Error('Expected a restored Q20 save');
+    expect(loaded.save.state).toEqual({ ...state, pendingEvent: null });
+  });
+
   it('preserves an invalid save and rejects unsupported versions and broken accounting', () => {
     const storage = memoryStorage('{not json');
     expect(loadSave(storage)).toMatchObject({ kind: 'invalid', raw: '{not json' });

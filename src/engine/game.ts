@@ -120,7 +120,7 @@ export function createGame(seed: number, config: Assumptions = assumptions, comp
     employees: openingRoster(config), candidates: recruit(1, () => draw('recruiting')), hubs: openingHubs(),
     pendingEvent: null, initiatives: [],
   };
-  if (config.strategicEvents !== false) state.pendingEvent = selectEvent(state, () => draw('events'));
+  if (config.strategicEvents !== false) state.pendingEvent = selectEvent(state, () => draw('events'), config.horizon);
   return state;
 }
 
@@ -216,6 +216,9 @@ function prepareTurn(state: GameState, plan: QuarterPlan, config: Assumptions) {
   const error = validatePlan(state, plan, config);
   if (error) return { error };
   const quarter = plan.targetQuarter;
+  if (quarter >= config.horizon && state.pendingEvent?.kind === 'product' && plan.eventChoice?.optionId === 'respond') {
+    return { error: 'The accelerated release would arrive after the final quarter.' };
+  }
   const hubs = prepareHubs(state.hubs, plan.openHubs ?? [], quarter);
   if ('error' in hubs) return { error: hubs.error };
   const event = resolveEvent(state, quarter, plan.eventChoice);
@@ -460,7 +463,7 @@ export function advanceQuarter(
       history: [...state.history, result], pendingCollections,
       pendingEvent: null, initiatives: event.initiatives,
   };
-  if (config.strategicEvents !== false) next.pendingEvent = selectEvent(next, () => draw('events'));
+  if (config.strategicEvents !== false) next.pendingEvent = selectEvent(next, () => draw('events'), config.horizon);
   return { result, state: next };
 }
 

@@ -50,7 +50,7 @@ export function offerAmount(confidence: number, quarter: number, lastFunded: num
     ? 0 : confidence >= 65 ? 2_500_000_000 : 1_500_000_000;
 }
 
-export function selectEvent(state: GameState, draw: () => number): StrategicEvent | null {
+export function selectEvent(state: GameState, draw: () => number, horizon: number): StrategicEvent | null {
   if (state.phase !== 'playing') return null;
   const quarter = state.completedQuarter + 1;
   const confidence = confidenceOf(state);
@@ -70,7 +70,8 @@ export function selectEvent(state: GameState, draw: () => number): StrategicEven
     .sort((a, b) => a.adoption - b.adoption || a.id.localeCompare(b.id))[0];
   if (account) eligible.push({ kind: 'escalation', quarter, subject: account.id });
   if (fundraising) eligible.push(fundraising);
-  eligible.push({ kind: 'product', quarter }, { kind: 'board', quarter });
+  if (quarter < horizon) eligible.push({ kind: 'product', quarter });
+  eligible.push({ kind: 'board', quarter });
   let roll = draw() * eligible.reduce((sum, event) => sum + weights[event.kind], 0);
   return eligible.find(({ kind }) => (roll -= weights[kind]) < 0) ?? eligible[eligible.length - 1];
 }
