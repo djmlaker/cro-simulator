@@ -123,6 +123,7 @@ export function App() {
   const decline = preview('decline');
   const respond = event ? preview('respond') : null;
   const selected = event ? response === 'respond' ? respond : response === 'decline' ? decline : null : decline;
+  const needsResponse = Boolean(event && !response);
   const target = event?.kind === 'attrition' ? game?.employees.find(({ id }) => id === event.subject)?.name
     : event?.kind === 'major-deal' ? customerName(`deal-${event.subject}`)
     : event?.kind === 'escalation' ? customerName(event.subject)
@@ -157,7 +158,7 @@ export function App() {
   }
 
   function advance() {
-    if (!game || !plan || !save || pending || (event?.kind === 'fundraising' && !response)) return;
+    if (!game || !plan || !save || pending || needsResponse) return;
     const next = advanceQuarter(game, plan);
     if ('error' in next) setError(next.error);
     else persist(makeSave(next.state, save.revision + 1));
@@ -261,7 +262,9 @@ export function App() {
                 <ForecastComparison options={copy ? [{ label: copy[2], preview: decline }, { label: copy[1], preview: respond }]
                   : [{ label: 'Current plan', preview: decline }]} selected={selected} />
                 <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {actions.length + openHubs.length} queued</Text>
-                <Button color="teal" disabled={!!pending || !(selected ?? (event?.kind !== 'fundraising' && !response && decline))} onClick={advance}>Advance quarter</Button>
+                {needsResponse && <Text id="event-response-required" size="sm" mb="xs">Choose a response to the strategic event before advancing.</Text>}
+                <Button color="teal" disabled={!!pending || !selected} aria-describedby={needsResponse ? 'event-response-required' : undefined}
+                  onClick={advance}>Advance quarter</Button>
               </>
             ) : <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}
           </Paper>

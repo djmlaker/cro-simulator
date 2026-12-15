@@ -1,3 +1,4 @@
+import { declineEvent } from './eventPlan.test-helper';
 import { expect, it } from 'vitest';
 import { assumptions, demoSeed } from './assumptions';
 import { advanceQuarter, createGame, forecast } from './game';
@@ -15,7 +16,7 @@ function fixture() {
 }
 
 const plan = (game: ReturnType<typeof fixture>, actions: PersonnelAction[] = []) =>
-  ({ gameId: game.gameId, targetQuarter: 1, boostPipeline: false, actions });
+  ({ gameId: game.gameId, targetQuarter: 1, boostPipeline: false, actions, ...declineEvent(game.pendingEvent) });
 const delegation: PersonnelAction[] = [
   { kind: 'report', id: 9, managerId: 10 },
   ...[0, 1, 2].map((id): PersonnelAction => ({ kind: 'report', id, managerId: 9 })),

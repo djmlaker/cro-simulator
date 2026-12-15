@@ -322,6 +322,7 @@ function project(state: GameState, plan: QuarterPlan, { personnel, hubs, team, o
 export function advanceQuarter(
   state: GameState, plan: QuarterPlan, config: Assumptions = assumptions, draws = createDraws(state.rng),
 ): { state: GameState; result: QuarterResult } | { error: string } {
+  if (state.pendingEvent && plan.eventChoice === undefined) return { error: 'Choose a response to the strategic event before advancing.' };
   const turn = prepareTurn(state, plan, config);
   if ('error' in turn) return { error: turn.error! };
   const { targetQuarter: quarter } = plan;

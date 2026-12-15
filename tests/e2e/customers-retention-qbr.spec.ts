@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { advanceQuarter } from './advance';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } }, launchOptions: { slowMo: 450 } });
 
@@ -50,7 +51,7 @@ test('reviews won deals, churn and expansion against the committed plan and open
   await expect(metrics.getByText('Churn', { exact: true }).locator('..')).toContainText('$250K');
   await metrics.screenshot({ path: testInfo.outputPath('03-m3-retention-dashboard.png') });
 
-  await page.getByRole('button', { name: 'Advance quarter' }).click();
+  await advanceQuarter(page);
   await page.reload();
   await qbr.getByLabel('Review quarter').selectOption('1');
   await expect(qbr.getByRole('row', { name: /Quarterly NRR/ })).toContainText('96.0%');

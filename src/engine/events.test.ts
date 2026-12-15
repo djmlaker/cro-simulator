@@ -55,6 +55,19 @@ it('rejects stale options, retired boosts and targets that personnel actions mak
   expect(forecast(state, { ...response, actions })).toBeNull();
 });
 
+it('requires explicit responses before recording any event or applying refusal effects', () => {
+  const opening = createGame(demoSeed);
+  for (const event of [{ quarter: 1, kind: 'attrition', subject: opening.employees[0].id }, { quarter: 1, kind: 'board' }] as const) {
+    const state = withEvent(opening, event);
+    const noChoice = plan(withoutEvent(state));
+    const snapshot = structuredClone(state);
+    expect(advanceQuarter(state, noChoice)).toEqual({ error: 'Choose a response to the strategic event before advancing.' });
+    expect(forecast(state, noChoice)).toEqual(forecast(withoutEvent(state), noChoice));
+    expect(state).toEqual(snapshot);
+    expect(close(state).result.event?.option).toBe('decline');
+  }
+}
+
 it('charges competition once and applies win probability for exactly two turns', () => {
   const state = withEvent(createGame(demoSeed), { quarter: 1, kind: 'competition' });
   const before = structuredClone(state);

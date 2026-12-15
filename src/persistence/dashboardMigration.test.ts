@@ -1,3 +1,4 @@
+import { declineEvent } from '../engine/eventPlan.test-helper';
 import { expect, it } from 'vitest';
 import { demoSeed } from '../engine/assumptions';
 import { dashboardHistory } from '../engine/dashboard';
@@ -11,7 +12,7 @@ function play(initial: GameState, count: number) {
   let state = initial;
   for (let index = 0; index < count; index++) {
     const turn = advanceQuarter(state, {
-      gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false,
+      gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false, ...declineEvent(state.pendingEvent),
     });
     if ('error' in turn) throw new Error(turn.error);
     state = turn.state;

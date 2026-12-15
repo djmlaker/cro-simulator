@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { advanceQuarter } from './advance';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } } });
 
@@ -10,19 +11,18 @@ test('compares markets, commits and staffs EMEA, and inspects launch costs and p
   const expansion = page.getByRole('region', { name: 'Global expansion', exact: true });
   const emea = expansion.getByRole('region', { name: 'EMEA', exact: true });
   const apac = expansion.getByRole('region', { name: 'APAC', exact: true });
-  const advance = page.getByRole('button', { name: 'Advance quarter' });
   await expect(emea.getByRole('button', { name: 'Queue EMEA hub' })).toBeDisabled();
   await expect(apac.getByRole('button', { name: 'Queue APAC hub' })).toBeDisabled();
   await expect(emea.getByText('$145M', { exact: true })).toBeVisible();
   await expect(apac.getByText('$105M', { exact: true })).toBeVisible();
   await expansion.screenshot({ path: testInfo.outputPath('01-m6-market-comparison.png') });
 
-  await advance.click();
+  await advanceQuarter(page);
   await emea.getByRole('button', { name: 'Queue EMEA hub' }).press('Enter');
   await expect(emea.getByText('Queued · opens Q3')).toBeVisible();
   await expect(expansion.getByText(/\$850K setup \+ \$0 upkeep/)).toBeVisible();
   await expansion.screenshot({ path: testInfo.outputPath('02-m6-queued-launch.png') });
-  await advance.click();
+  await advanceQuarter(page);
   await expect(emea.getByText('Prelaunch this quarter')).toBeVisible();
   await expect(emea.getByText('$850K / $0', { exact: true })).toBeVisible();
   await expect(emea.getByText('Operational', { exact: true })).toBeVisible();
@@ -38,13 +38,13 @@ test('compares markets, commits and staffs EMEA, and inspects launch costs and p
   await roster.getByLabel('Destination territory').selectOption('EMEA:enterprise');
   await roster.getByRole('button', { name: 'Queue reassignment' }).press('Enter');
   await expect(expansion.getByText(/\$0 setup \+ \$180K upkeep/)).toBeVisible();
-  await advance.click();
+  await advanceQuarter(page);
   await expect(emea.getByText('Q3 regional results')).toBeVisible();
   await expect(emea.getByText('Operational this quarter')).toBeVisible();
   await expect(emea.getByText('$0 / $180K', { exact: true })).toBeVisible();
   await expect(emea.getByText(/^[1-9]\d* \/ 0$/)).toBeVisible();
-  await advance.click();
-  await advance.click();
+  await advanceQuarter(page);
+  await advanceQuarter(page);
   await expect(emea.getByText('Q5 regional results')).toBeVisible();
   await expect(emea.getByText(/^\d+ \/ 8$/)).toBeVisible();
   await expansion.screenshot({ path: testInfo.outputPath('03-m6-regional-results.png') });

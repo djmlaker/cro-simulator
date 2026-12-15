@@ -1,3 +1,4 @@
+import { advanceQuarter } from './advance';
 import { expect, test } from '@playwright/test';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } } });
@@ -43,7 +44,7 @@ test('compares direct and delegated spans with the keyboard and commits the repo
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await forecast.screenshot({ path: testInfo.outputPath('03-m5-mobile-forecast.png') });
-  await page.getByRole('button', { name: 'Advance quarter' }).click();
+  await advanceQuarter(page);
   await expect(page.getByRole('heading', { name: 'Quarter 1 results' })).toBeVisible();
   await page.reload();
   await expect(team.getByText('Morgan Emberly', { exact: true })).toBeVisible();

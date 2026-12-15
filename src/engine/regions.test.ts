@@ -1,3 +1,4 @@
+import { declineEvent } from './eventPlan.test-helper';
 import { expect, it } from 'vitest';
 import { assumptions, demoSeed } from './assumptions';
 import { assignCustomerSuccess } from './customers';
@@ -9,7 +10,7 @@ import type { Region } from './regions';
 import { createDraws } from './rng';
 
 const plan = (state: GameState, changes: Partial<QuarterPlan> = {}): QuarterPlan => ({
-  gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false, ...changes,
+  gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false, ...declineEvent(state.pendingEvent), ...changes,
 });
 
 function close(state: GameState, changes: Partial<QuarterPlan> = {}) {

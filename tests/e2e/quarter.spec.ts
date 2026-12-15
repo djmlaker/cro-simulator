@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { advanceQuarter } from './advance';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } }, launchOptions: { slowMo: 350 } });
 
@@ -19,6 +20,8 @@ test('compares strategic responses, accepts financing and checks cash and board 
   expect(parseFloat(win[1]) - parseFloat(win[0])).toBeCloseTo(4);
   await expect(comparison.getByRole('row', { name: 'Event cost' })).toContainText('$300,000');
   const decision = page.getByRole('radio', { name: /fund competitive response/i });
+  await expect(page.getByRole('button', { name: 'Advance quarter' })).toBeDisabled();
+  await expect(page.getByText('Choose a response to the strategic event before advancing.')).toBeVisible();
   await decision.focus();
   await page.keyboard.press('Space');
   await expect(decision).toBeChecked();
@@ -50,7 +53,7 @@ test('compares strategic responses, accepts financing and checks cash and board 
   await expect(qbr.getByText(/Board response:/)).toContainText(/confidence moved from .* ARR target .* burn target/);
   await expect(qbr.getByText(/Financing history:/)).toContainText(fundingCash!);
   await qbr.screenshot({ path: testInfo.outputPath('03-m7-financing-qbr.png') });
-  await page.getByRole('button', { name: 'Advance quarter' }).click();
+  await advanceQuarter(page);
   const thirdClose = page.getByRole('region', { name: 'Quarter 3 results' });
   await expect(thirdClose.getByText(new RegExp(`^\\d+ of ${generatedCount}$`))).toBeVisible();
 });

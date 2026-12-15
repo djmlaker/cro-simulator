@@ -1,3 +1,4 @@
+import { declineEvent } from './eventPlan.test-helper';
 import { describe, expect, it } from 'vitest';
 import { assumptions, demoSeed } from './assumptions';
 import { defaultCompany, defaultDraft, salesAssumptions, validateSetup } from './company';
@@ -7,7 +8,7 @@ import { advanceQuarter, createGame, forecast } from './game';
 import type { GameState } from './game';
 
 function plan(game: GameState) {
-  return { gameId: game.gameId, targetQuarter: game.completedQuarter + 1, boostPipeline: false };
+  return { gameId: game.gameId, targetQuarter: game.completedQuarter + 1, boostPipeline: false, ...declineEvent(game.pendingEvent) };
 }
 function advance(game: GameState) {
   const turn = advanceQuarter(game, plan(game));

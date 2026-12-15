@@ -1,3 +1,4 @@
+import { declineEvent } from './eventPlan.test-helper';
 import { describe, expect, it } from 'vitest';
 import { assumptions, demoSeed } from './assumptions';
 import type { Assumptions } from './assumptions';
@@ -7,7 +8,7 @@ import type { GameState, QuarterPlan } from './game';
 import { createDraws, createRng } from './rng';
 
 const planFor = (state: GameState, boostPipeline = false): QuarterPlan => ({
-  gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline,
+  gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline, ...declineEvent(state.pendingEvent),
 });
 
 const legacyConfig = { ...assumptions, strategicEvents: false };

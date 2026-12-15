@@ -1,3 +1,4 @@
+import { declineEvent } from '../engine/eventPlan.test-helper';
 import { legacyFixture } from './legacyFixture.test-helper';
 import { describe, expect, it, vi } from 'vitest';
 import { assumptions, demoSeed } from '../engine/assumptions';
@@ -8,7 +9,7 @@ import { commitSave, decodeSave, loadSave, makeSave, readSaveBackup, saveKey, se
 
 function step(state: GameState) {
   const result = advanceQuarter(state, {
-    gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false,
+    gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false, ...declineEvent(state.pendingEvent),
   });
   if ('error' in result) throw new Error(result.error);
   return result.state;
@@ -31,7 +32,7 @@ function recruitMidMarket(quarters: number, hiresPerQuarter: number, boostPipeli
     const hires = state.candidates.filter(({ role }) => role === 'AE').slice(0, hiresPerQuarter);
     expect(hires).toHaveLength(hiresPerQuarter);
     const turn = advanceQuarter(state, {
-      gameId: state.gameId, targetQuarter: quarter, boostPipeline,
+      gameId: state.gameId, targetQuarter: quarter, boostPipeline, ...declineEvent(state.pendingEvent),
       actions: hires.map(({ id, expectedComp }) => ({ kind: 'hire', id, comp: expectedComp })),
     }, config);
     if ('error' in turn) throw new Error(turn.error);

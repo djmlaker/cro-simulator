@@ -80,7 +80,7 @@ export function resolveEvent(state: GameState, quarter: number, choice?: EventCh
   if (event && event.quarter !== quarter) return { error: 'This event does not match the current quarter.' } as const;
   if (choice !== undefined && (!choice || !event || choice.eventId !== eventId(quarter, event.kind)
     || (choice.optionId !== 'respond' && choice.optionId !== 'decline'))) return { error: 'Choose a valid response to this quarter’s event.' } as const;
-  const option = choice?.optionId ?? 'decline';
+  const option = choice?.optionId;
   const respond = option === 'respond';
   if (respond && event?.kind === 'fundraising' && event.amount !== offerAmount(confidenceOf(state), quarter,
     lastFundedQuarter(state))) return { error: 'This financing offer is no longer eligible.' } as const;
@@ -89,16 +89,16 @@ export function resolveEvent(state: GameState, quarter: number, choice?: EventCh
   if (initiative) initiatives.push(initiative);
   const active = (kind: Initiative['kind']) => initiatives.filter((effect) => effect.kind === kind && effect.from <= quarter).length;
   return {
-    outcome: event ? { event, option } as EventOutcome : null,
+    outcome: event && option ? { event, option } satisfies EventOutcome : null,
     initiatives,
     eventCost: respond && event ? eventCopy[event.kind][5] : 0,
     financing: respond && event?.kind === 'fundraising' ? event.amount : 0,
-    board: event?.kind === 'board' ? (respond ? 5 : -5) : 0,
+    board: event?.kind === 'board' && option ? (respond ? 5 : -5) : 0,
     win: 0.04 * active('competition'),
     pipeline: Math.max(0, 1 + 0.10 * (active('product') - active('board'))),
     major: respond && event?.kind === 'major-deal' ? event.subject : null,
     escalation: respond && event?.kind === 'escalation' ? event.subject : null,
     retain: respond && event?.kind === 'attrition' ? event.subject : null,
-    departure: !respond && event?.kind === 'attrition' ? event.subject : null,
+    departure: option === 'decline' && event?.kind === 'attrition' ? event.subject : null,
   };
 }
