@@ -403,21 +403,22 @@ export function decodeSave(raw: string): LoadedSave {
     state.rng = rng;
   }
   if (state.pendingEvent?.kind === 'product' && state.pendingEvent.quarter === assumptions.horizon) state.pendingEvent = null;
+  const notices: string[] = [];
   if (fromM4) {
     const cro = organization(state.employees, state.completedQuarter + 1).leaders.get('player')!;
     const effect = cro.overload > 0
       ? ` The CRO is over capacity (${cro.children.length} direct reports; span ${cro.span}). This reduces coaching and morale for direct reports and can lower deal win odds. Review reporting assignments in Organization and leadership.`
       : '';
-    return { kind: 'ready', raw, save: makeSave(state, revision),
-      migrationNotice: `M4 save upgraded: leadership spans now affect coaching and morale. All employees initially report to the CRO.${effect}` };
+    notices.push(`M4 save upgraded: leadership spans now affect coaching and morale. All employees initially report to the CRO.${effect}`);
   }
-  if (fromM5) return { kind: 'ready', raw, save: makeSave(state, revision),
-    migrationNotice: 'M5 save upgraded: global expansion is available. Previous quarters have no regional breakdown.' };
-  if (fromM6) return { kind: 'ready', raw, save: makeSave(state, revision),
-    migrationNotice: 'M6 save upgraded: strategic events and financing are available from the next quarter. Past quarters are unchanged.' };
-  if (fromM7 && state.phase === 'playing') return { kind: 'ready', raw, save: makeSave(state, revision),
-    migrationNotice: 'M7 save upgraded: from the next quarter, higher delivery and new-customer acquisition costs apply. Past quarters are unchanged. Review your cash forecast before advancing.' };
-  return { kind: 'ready', raw, save: makeSave(state, revision) };
+  if (fromM5) notices.push('M5 save upgraded: global expansion is available. Previous quarters have no regional breakdown.');
+  if (fromM6) notices.push('M6 save upgraded: strategic events and financing are available from the next quarter.');
+  const economyChanged = (legacy || fromM7) && state.phase === 'playing';
+  if (economyChanged) notices.push('M8 economy update: higher delivery and new-customer acquisition costs apply from the next quarter.');
+  if (fromM6 || economyChanged) notices.push('Past quarters are unchanged.');
+  if (economyChanged) notices.push('Review your cash forecast before advancing.');
+  return { kind: 'ready', raw, save: makeSave(state, revision),
+    ...(notices.length > 0 && { migrationNotice: notices.join(' ') }) };
 }
 
 export function loadSave(storage: StoragePort): LoadedSave {

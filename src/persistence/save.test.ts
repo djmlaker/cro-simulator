@@ -166,7 +166,9 @@ describe('local run persistence', () => {
       (key, value) => key === 'managerId' ? undefined : value);
     const loaded = loadSave(memoryStorage(raw));
     expect(loaded).toMatchObject({ kind: 'ready',
-      migrationNotice: 'M4 save upgraded: leadership spans now affect coaching and morale. All employees initially report to the CRO.' });
+      migrationNotice: expect.stringContaining('M4 save upgraded: leadership spans now affect coaching and morale. All employees initially report to the CRO.') });
+    if (loaded.kind !== 'ready') throw new Error('Expected an M4 migration');
+    expect(loaded.migrationNotice).not.toContain('over capacity');
   });
 
   it('adds only the NA hub to an M5 save and leaves historical regional results unavailable', () => {
@@ -194,6 +196,8 @@ describe('local run persistence', () => {
       (key, value) => ['events', 'initiatives', 'pendingEvent', 'eventCost', 'financing'].includes(key) ? undefined : value);
     const migrated = decodeSave(raw);
     if (migrated.kind !== 'ready') throw new Error('Expected an M6 migration');
+    expect(migrated.migrationNotice).toContain('M6 save upgraded: strategic events and financing are available');
+    expect(migrated.migrationNotice).toContain('higher delivery and new-customer acquisition costs apply from the next quarter');
     expect(migrated.migrationNotice).toContain('Past quarters are unchanged');
     expect(migrated.save.state).toMatchObject({ hubs: second.state.hubs, history: JSON.parse(raw).state.history });
     expect(migrated.save.state.history.every(({ event, financing }) => event === undefined && financing === undefined)).toBe(true);

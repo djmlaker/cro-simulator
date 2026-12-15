@@ -50,6 +50,6 @@ Scale achieved the highest winning ARR but all three wins used outside funding a
 
 Growth compares closing ARR with opening ARR four quarters earlier; NRR compounds those four quarterly observations. Minimum runway is the lowest quarter-close reading across each career: close cash divided by positive net operating burn, zero at bankruptcy, and unbounded when cash is positive and the quarter has no net burn. Medians include bankruptcy closes.
 
-## M7 saves
+## Pre-M8 saves
 
-M7 backups and local saves load without repricing completed quarters, changing RNG/event state, or rewriting cash. An active M7 save shows a notice that the higher costs apply from the next quarter; review the forecast before advancing. Saves written after upgrade use `m8-economy-v1` and retain schema 7.
+M7 backups and local saves load without repricing completed quarters, changing RNG/event state, or rewriting cash. All active pre-M8 saves show a notice that the higher costs apply from the next quarter, alongside any earlier migration notice; review the forecast before advancing. Saves written after upgrade use `m8-economy-v1` and retain schema 7.
