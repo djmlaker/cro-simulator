@@ -51,6 +51,17 @@ it('uses available net burn and net new ARR before the migrated history has four
   expect(row.valuation).toBe(result.endArr * 5);
 });
 
+it('uses recorded flat M2 retention with the first M3 result instead of annualizing M3 alone', () => {
+  const raw = JSON.stringify({ schemaVersion: 2, rulesetVersion: 'm2-na-v1', revision: 4, state: legacyFixture(3) });
+  const loaded = decodeSave(raw);
+  if (loaded.kind !== 'ready') throw new Error('Expected a migrated M2 state');
+  const resumed = play(loaded.save.state, 1);
+  expect(resumed.history.map(({ nrr }) => nrr)).toEqual([1, 1, 1, 0.974040827426249]);
+  const rows = dashboardHistory(resumed);
+  expect(rows[3].nrr).toBeNull();
+  expect(rows[4].valuation).toBe(4_758_311_508);
+});
+
 it('describes both retained and newly recorded quarters in the migrated history notice', () => {
   const q3 = play(createGame(demoSeed), 3);
   const migratedQ3 = migrateM1(legacyFixture(3));

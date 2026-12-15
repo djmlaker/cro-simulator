@@ -21,7 +21,7 @@ export function dashboardHistory(state: GameState, config = assumptions) {
     const projectedAnnual = quarter < 4 ? (endArr / opening.arr) ** (4 / quarter) - 1 : growthYear;
     const recent = state.history.slice(Math.max(0, index - 3), index + 1);
     const first = recent[0];
-    const retention = recent.flatMap((period) => period.review && period.nrr !== null ? [period.nrr] : []);
+    const retention = recent.flatMap((period) => period.nrr !== null ? [period.nrr] : []);
     const annualizedNrr = retention.length
       ? retention.reduce((product, nrr) => product * nrr, 1) ** (4 / retention.length)
       : 1;
