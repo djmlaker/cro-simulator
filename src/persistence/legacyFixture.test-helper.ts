@@ -9,25 +9,26 @@ export function legacyFixture(quarter: number, pricing = defaultCompany.pricing)
     const { state: rng, draw } = createDraws(state.rng);
     const turn = advanceQuarter(state, {
       gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false,
-    }, undefined, { state: rng, draw: (stream) => stream === 'retention' ? 0.99 : draw(stream) });
+    }, undefined, { state: rng, draw: (stream) => stream === 'retention' || stream === 'people' ? 0.99 : draw(stream) });
     if ('error' in turn) throw new Error(turn.error);
     state = turn.state;
   }
-  const { customers, history, pendingCollections, lastResult, rng, ...rest } = state;
-  const flatHistory = history.map(({ review, ...result }) => {
+  const { customers, history, pendingCollections, lastResult, rng, employees, candidates, ...rest } = state;
+  if (!employees.length || !candidates.length) throw new Error('Expected an active run with an opening team');
+  const flatHistory = history.map(({ review, personnel, ...result }) => {
     if (!review) throw new Error('Expected a resolved turn');
+    if (!personnel) throw new Error('Expected a personnel result');
     return result;
   });
   const cohorts = new Map<number, number>();
   for (const { arr, dueQuarter } of customers) {
     if (dueQuarter !== null) cohorts.set(dueQuarter, (cohorts.get(dueQuarter) ?? 0) + arr);
   }
-  const { retention, ...streams } = rng.streams;
-  if (!retention) throw new Error('Expected the retention stream');
+  const { market, pipeline, deals } = rng.streams;
   return {
     ...rest, cohorts: Array.from(cohorts, ([dueQuarter, arr]) => ({ dueQuarter, arr })),
     history: flatHistory, lastResult: lastResult ? flatHistory.at(-1)! : null,
-    rng: { ...rng, streams }, pendingCollections: pendingCollections.length
+    rng: { ...rng, streams: { market, pipeline, deals } }, pendingCollections: pendingCollections.length
       ? [{ dueQuarter: quarter + 1, cents: pendingCollections.reduce((sum, invoice) => sum + invoice.cents, 0) }] : [],
   };
 }

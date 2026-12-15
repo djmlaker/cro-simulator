@@ -1,10 +1,10 @@
 import { legacyFixture } from './legacyFixture.test-helper';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assumptions, demoSeed } from '../engine/assumptions';
 import { defaultCompany } from '../engine/company';
 import { advanceQuarter, createGame } from '../engine/game';
 import type { GameState } from '../engine/game';
-import { commitSave, decodeSave, loadSave, makeSave, saveKey } from './save';
+import { commitSave, decodeSave, loadSave, makeSave, readSaveBackup, saveKey, serializeSave } from './save';
 
 function step(state: GameState) {
   const result = advanceQuarter(state, {
@@ -22,7 +22,48 @@ function memoryStorage(initial?: string) {
   };
 }
 
+function recruitMidMarket(quarters: number, hiresPerQuarter: number, boostPipeline: boolean) {
+  let state = createGame(demoSeed, assumptions, { ...defaultCompany, focus: { kind: 'segment', segment: 'midmarket' } });
+  for (let quarter = 1; quarter <= quarters; quarter++) {
+    const hires = state.candidates.filter(({ role }) => role === 'AE').slice(0, hiresPerQuarter);
+    expect(hires).toHaveLength(hiresPerQuarter);
+    const turn = advanceQuarter(state, {
+      gameId: state.gameId, targetQuarter: quarter, boostPipeline,
+      actions: hires.map(({ id, expectedComp }) => ({ kind: 'hire', id, comp: expectedComp })),
+    });
+    if ('error' in turn) throw new Error(turn.error);
+    state = turn.state;
+  }
+  return makeSave(state, quarters + 1);
+}
+
 describe('local run persistence', () => {
+  it('imports the oversized pretty-printed Q16 backup created by earlier M4 builds', async () => {
+    const save = recruitMidMarket(16, 1, false);
+    const backup = new Blob([JSON.stringify(save, null, 2)]);
+    expect(backup.size).toBeGreaterThan(1024 * 1024);
+    const imported = await readSaveBackup(backup);
+    if ('error' in imported) throw new Error(imported.error);
+    expect(imported.save).toEqual(save);
+  });
+
+  it('exports and re-imports a full mid-market run that hires every available AE and funds pipeline every quarter', async () => {
+    const save = recruitMidMarket(20, 3, true);
+    expect(save.state.completedQuarter).toBe(20);
+    expect(save.state.history.reduce((count, quarter) => count + (quarter.personnel?.hired.length ?? 0), 0)).toBe(60);
+    const backup = new Blob([serializeSave(save)]);
+    expect(backup.size).toBeGreaterThan(1024 * 1024);
+    const imported = await readSaveBackup(backup);
+    if ('error' in imported) throw new Error(imported.error);
+    expect(imported.save).toEqual(save);
+  });
+
+  it('rejects oversized backup files without reading them', async () => {
+    const text = vi.fn<() => Promise<string>>();
+    expect(await readSaveBackup({ size: 5 * 1024 * 1024 + 1, text })).toEqual({ error: 'The save file is larger than 5 MiB.' });
+    expect(text).not.toHaveBeenCalled();
+  });
+
   it('restores history, billing and RNG exactly after two turns', () => {
     const initial = createGame(demoSeed, assumptions, { ...defaultCompany, pricing: 'usage-commit' }, 'testing');
     const state = step(step(initial));
@@ -55,7 +96,7 @@ describe('local run persistence', () => {
     const loaded = decodeSave(JSON.stringify({ schemaVersion: 2, rulesetVersion: 'm2-na-v1', revision: 4, state }));
     if (loaded.kind !== 'ready') throw new Error('Expected an M2 migration');
     const migrated = loaded.save.state;
-    expect(loaded.save).toMatchObject({ schemaVersion: 3, revision: 4 });
+    expect(loaded.save).toMatchObject({ schemaVersion: 4, revision: 4 });
     expect(migrated).toMatchObject({ history: state.history, arr: state.arr, cash: state.cash, rng: state.rng, lastPlan: state.lastPlan });
     for (const { dueQuarter, arr } of state.cohorts) {
       expect(migrated.customers.filter((account) => account.dueQuarter === dueQuarter)
@@ -66,6 +107,28 @@ describe('local run persistence', () => {
     expect(next.lastResult?.review?.paid).toEqual(migrated.pendingCollections);
     expect(step(next).lastResult?.review?.paid).toEqual(next.pendingCollections);
     expect(decodeSave(JSON.stringify(makeSave(next, 5))).kind).toBe('ready');
+  });
+
+  it('migrates M3 without changing accounts, outstanding invoices, historical ledgers or existing RNG streams', () => {
+    const played = step(createGame(demoSeed, assumptions, { ...defaultCompany, pricing: 'usage-commit' }));
+    const { market, pipeline, deals, retention } = played.rng.streams;
+    const { personnel, ...lastResult } = played.lastResult!;
+    expect(personnel).toBeDefined();
+    const raw = JSON.stringify({ schemaVersion: 3, rulesetVersion: 'm3-na-v1', revision: 8,
+      state: { ...played, history: [lastResult], lastResult, rng: { ...played.rng, streams: { market, pipeline, deals, retention } } },
+    }, (key, value) => ['employees', 'candidates', 'ownerName', 'basePayroll', 'severance', 'headcount'].includes(key) ? undefined : value);
+    const loaded = decodeSave(raw);
+    if (loaded.kind !== 'ready') throw new Error(loaded.kind === 'invalid' ? loaded.message : 'Expected an M3 migration');
+    expect(loaded.save).toMatchObject({ schemaVersion: 4, rulesetVersion: 'm4-na-v1', revision: 8 });
+    expect(loaded.save.state).toMatchObject({
+      customers: played.customers, pendingCollections: played.pendingCollections,
+      arr: played.arr, cash: played.cash, rng: { streams: { market, pipeline, deals, retention } },
+    });
+    expect(loaded.save.state.lastResult?.ledger).toEqual(lastResult.ledger);
+    expect(loaded.save.state.employees).toEqual(createGame(demoSeed).employees);
+    expect(loaded.save.state.candidates.every(({ availableThrough }) => availableThrough === 2)).toBe(true);
+    expect(step(loaded.save.state).lastResult?.review?.paid).toEqual(played.pendingCollections);
+    expect(decodeSave(JSON.stringify(loaded.save))).toMatchObject({ kind: 'ready', save: loaded.save });
   });
 
   it('preserves an invalid save and rejects unsupported versions and broken accounting', () => {

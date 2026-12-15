@@ -47,7 +47,10 @@ function Review({ result }: { result: QuarterResult }) {
         {result.campaignCost > 0
           ? `Pipeline boost cost ${dollars(result.campaignCost)} this quarter. The committed forecast estimated ${formatEstimate.format(review.planForecast.base.generated - review.baselineGenerated)} additional future opportunities versus no spend; it did not change this quarter’s win odds.`
           : 'You did not fund the pipeline boost, so no campaign cost or pipeline uplift was applied.'}
-        {' '}The team generated {result.generated} opportunities for {period(result.generatedEligibleQuarter)}.
+        {' '}The team generated {result.generated} opportunities
+        {result.personnel && result.generated > 0
+          ? `: ${Object.entries(result.personnel.generatedByQuarter).map(([turn, count]) => `${count} for ${period(Number(turn))}`).join(', ')}.`
+          : result.generated > 0 ? ` for ${period(result.generatedEligibleQuarter)}.` : '.'}
       </Text>
       <div className="table-scroll" tabIndex={0} role="region" aria-label="Forecast and board scorecard">
         <table className="comparison scorecard">
@@ -63,6 +66,13 @@ function Review({ result }: { result: QuarterResult }) {
         </table>
       </div>
     </> : <Text size="sm" c="var(--muted)">This legacy quarter has financial results but no account-level retention, committed forecast or board review.</Text>}
+    {result.personnel && <Text size="sm" mt="sm">
+      Personnel close: {result.personnel.headcount} employees.
+      {result.personnel.hired.length > 0 && ` Hired: ${result.personnel.hired.join(', ')}.`}
+      {result.personnel.fired.length > 0 && ` Dismissed: ${result.personnel.fired.join(', ')}.`}
+      {result.personnel.departures.length > 0 && ` Voluntary departures: ${result.personnel.departures.join(', ')}.`}
+      {' '}Quarter coverage: customer success {percent(result.personnel.csm)} · technical {percent(result.personnel.technical)}.
+    </Text>}
     <div className="table-scroll" tabIndex={0} role="region" aria-label="ARR and cash bridges">
       <table className="comparison">
         <caption>{period(quarter)} ARR and cash bridges</caption>

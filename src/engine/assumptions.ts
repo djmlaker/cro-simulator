@@ -1,7 +1,7 @@
 const dollars = (amount: number) => amount * 100;
 
 export const assumptions = {
-  version: 'm3-na-v1',
+  version: 'm4-na-v1',
   horizon: 20,
   targetArr: dollars(100_000_000),
   openingArr: dollars(5_000_000),

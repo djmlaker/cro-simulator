@@ -42,9 +42,8 @@ export function accountsFromCohorts(cohorts: { dueQuarter: number; arr: number }
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-const support = (openingArr: number, config: Assumptions) => Math.min(1, config.openingArr / openingArr);
-const adoptionAfter = (account: Customer, coverage: number, category: number, noise: number) =>
-  clamp(account.adoption + 0.04 * (coverage - 0.75) + category + noise, 0, 1);
+const adoptionAfter = (account: Customer, coverage: { csm: number; fde: number }, category: number, noise: number) =>
+  clamp(account.adoption + 0.04 * (coverage.csm - 0.75) + 0.02 * coverage.fde + category + noise, 0, 1);
 
 function chances(adoption: number, churnShift = 0) {
   return {
@@ -60,8 +59,7 @@ function termValues(arr: number) {
 
 const emptyMovements = () => ({ dueArr: 0, expansion: 0, contraction: 0, churn: 0 });
 
-export function forecastRenewals(accounts: Customer[], quarter: number, openingArr: number, category: number, churnShift: number, config: Assumptions) {
-  const coverage = support(openingArr, config);
+export function forecastRenewals(accounts: Customer[], quarter: number, coverage: { csm: number; fde: number }, category: number, churnShift: number) {
   const totals = emptyMovements();
   for (const account of accounts) {
     if (account.dueQuarter !== quarter) continue;
@@ -77,8 +75,7 @@ export function forecastRenewals(accounts: Customer[], quarter: number, openingA
     contraction: Math.round(totals.contraction), churn: Math.round(totals.churn) };
 }
 
-export function resolveRenewals(accounts: Customer[], quarter: number, openingArr: number, category: number, draw: () => number, config: Assumptions) {
-  const coverage = support(openingArr, config);
+export function resolveRenewals(accounts: Customer[], quarter: number, coverage: { csm: number; fde: number }, category: number, draw: () => number, config: Assumptions) {
   const totals = emptyMovements();
   const renewals: Renewal[] = [];
   const customers = accounts.map((account) => {

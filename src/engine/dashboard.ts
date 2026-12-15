@@ -38,7 +38,7 @@ export function dashboardHistory(state: GameState, config = assumptions) {
       newBookings, ...(result.review ? retentionMovements(result.ledger) : { expansion: null, contraction: null, churn: null }),
       nrr: result.review ? result.nrr : null, grr: result.review ? result.grr : null, burn: netBurn,
       runway: netBurn > 0 ? Math.max(0, endCash) / netBurn : null,
-      coverage: pipelineCoverage, attainment, headcount: config.headcount, valuation: Math.round(endArr * multiple),
+      coverage: pipelineCoverage, attainment, headcount: result.personnel?.headcount ?? config.headcount, valuation: Math.round(endArr * multiple),
     };
   })];
 }

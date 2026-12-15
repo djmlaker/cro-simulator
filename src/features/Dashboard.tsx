@@ -13,7 +13,7 @@ const text = (value: number) => String(value);
 const kpis = [
   { key: 'arr', name: 'Annual recurring revenue', short: 'ARR', format: dollars, detail: 'Target: $100M by Quarter 20' },
   { key: 'cash', name: 'Cash on hand', short: 'Cash', format: dollars, detail: 'Close above $0 to stay in play' },
-  { key: 'headcount', name: 'Sales organization', short: 'Headcount', format: text, detail: '3 AEs · 1 SE · 1 CSM' },
+  { key: 'headcount', name: 'Sales organization', short: 'Headcount', format: text, detail: 'Employees at quarter close' },
   { key: 'growth', name: 'ARR growth (QoQ)', short: 'ARR growth', format: percent, detail: 'Versus previous quarter' },
   { key: 'newBookings', name: 'New bookings', short: 'New bookings', format: dollars, detail: 'New-logo contracts signed' },
   { key: 'nrr', name: 'Net revenue retention', short: 'NRR', format: percent, detail: 'Quarterly · opening customers only' },
