@@ -7,8 +7,11 @@ import { dashboardHistory } from './engine/dashboard';
 import { advanceQuarter, boardGoals, createGame, forecast } from './engine/game';
 import type { Forecast, Phase, QuarterResult } from './engine/game';
 import type { PersonnelAction } from './engine/people';
+import { territoryRegion } from './engine/people';
+import type { Region } from './engine/regions';
 import { Customers } from './features/Customers';
 import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
+import { Expansion } from './features/Expansion';
 import { dollars, percent } from './features/format';
 import { Qbr } from './features/Qbr';
 import { Personnel } from './features/Personnel';
@@ -93,6 +96,7 @@ export function App() {
   const [setup, setSetup] = useState(false);
   const [boost, setBoost] = useState(false);
   const [actions, setActions] = useState<PersonnelAction[]>([]);
+  const [openHubs, setOpenHubs] = useState<Region[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState<{ save: SaveEnvelope; message: string; conflict: boolean } | null>(null);
@@ -102,7 +106,7 @@ export function App() {
   const saveNotice = notice || (loaded.kind === 'ready' ? loaded.migrationNotice : undefined);
   const game = save?.state;
   const quarter = (game?.completedQuarter ?? 0) + 1;
-  const plan = game ? { gameId: game.gameId, targetQuarter: quarter, boostPipeline: boost, actions } : null;
+  const plan = game ? { gameId: game.gameId, targetQuarter: quarter, boostPipeline: boost, actions, openHubs } : null;
   const baseline = game && plan && forecast(game, { ...plan, boostPipeline: false });
   const paid = game && plan && forecast(game, { ...plan, boostPipeline: true });
   const rows = game ? dashboardHistory(game) : null;
@@ -120,6 +124,7 @@ export function App() {
     setPending(null);
     setBoost(false);
     setActions([]);
+    setOpenHubs([]);
     setSetup(false);
     return true;
   }
@@ -188,7 +193,7 @@ export function App() {
               {pending.conflict
                 ? <Button size="xs" onClick={() => window.location.reload()}>Reload saved run</Button>
                 : <Button size="xs" onClick={() => persist(pending.save)}>Retry save</Button>}
-              <Button size="xs" variant="default" onClick={() => { setPending(null); setBoost(false); setActions([]); }}>Discard unsaved changes</Button>
+              <Button size="xs" variant="default" onClick={() => { setPending(null); setBoost(false); setActions([]); setOpenHubs([]); }}>Discard unsaved changes</Button>
             </Group>
           </Alert>
         )}
@@ -230,7 +235,7 @@ export function App() {
                   />
                 </div>
                 <ForecastComparison baseline={baseline} paid={paid} boost={boost} />
-                <Text size="sm" mb="sm"><a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {actions.length} queued</Text>
+                <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {actions.length + openHubs.length} queued</Text>
                 <Button color="teal" disabled={!!pending} onClick={advance}>Advance quarter</Button>
               </>
             ) : game.phase !== 'playing' && <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}
@@ -242,7 +247,13 @@ export function App() {
           <Title order={2} id="metrics-title">Operating metrics</Title>
           <DashboardMetrics row={rows[rows.length - 1]} />
         </section>
-        <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={actions}
+        <Expansion game={game} openings={openHubs} blocked={!!pending} projection={(boost ? paid : baseline) ?? null}
+          onOpenings={(next) => {
+            setActions(actions.filter((action) => action.kind !== 'assign'
+              || !openHubs.includes(territoryRegion(action.territory)) || next.includes(territoryRegion(action.territory))));
+            setOpenHubs(next);
+          }} />
+        <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={actions} openings={openHubs}
           projection={(boost ? paid : baseline) ?? null} onActions={setActions} blocked={!!pending} />
         <Organization key={`${game.gameId}:${quarter}:org`} game={game} plan={plan!} blocked={!!pending} onActions={setActions} />
         <div className="workspace-grid review-grid" key={game.gameId}>

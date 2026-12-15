@@ -1,10 +1,26 @@
 import type { Assumptions } from './assumptions';
+import type { Region } from './regions';
 
 export interface Customer {
   id: string;
   arr: number;
   adoption: number;
   dueQuarter: number | null;
+  region?: Region;
+}
+
+export function assignCustomerSuccess(accounts: Customer[], staff: { id: number; region: Region }[]) {
+  const load = new Map(staff.map(({ id }) => [id, 0]));
+  const owners = new Map<string, number>();
+  for (const account of accounts) {
+    if (account.dueQuarter === null) continue;
+    const owner = staff.filter(({ region }) => region === (account.region ?? 'NA'))
+      .sort((a, b) => load.get(a.id)! - load.get(b.id)! || a.id - b.id)[0];
+    if (!owner) continue;
+    owners.set(account.id, owner.id);
+    load.set(owner.id, load.get(owner.id)! + account.arr);
+  }
+  return owners;
 }
 
 export interface Invoice {
@@ -59,13 +75,21 @@ function termValues(arr: number) {
 
 const emptyMovements = () => ({ dueArr: 0, expansion: 0, contraction: 0, churn: 0 });
 
-export function forecastRenewals(accounts: Customer[], quarter: number, coverage: { csm: number; fde: number }, category: number, churnShift: number) {
+type Coverage = { csm: number; fde: number };
+type AccountCoverage = Coverage | ((account: Customer) => Coverage & { drag: number });
+const adoptionCoverage = (account: Customer, coverage: AccountCoverage, category: number, noise: number) => {
+  if (typeof coverage !== 'function') return adoptionAfter(account, coverage, category, noise);
+  const local = coverage(account);
+  return adoptionAfter(account, local, category - 0.25 * local.drag, noise);
+};
+
+export function forecastRenewals(accounts: Customer[], quarter: number, coverage: AccountCoverage, category: number, churnShift: number) {
   const totals = emptyMovements();
   for (const account of accounts) {
     if (account.dueQuarter !== quarter) continue;
     const { arr } = account;
     const values = termValues(arr);
-    const rates = chances(adoptionAfter(account, coverage, category, 0), churnShift);
+    const rates = chances(adoptionCoverage(account, coverage, category, 0), churnShift);
     totals.dueArr += arr;
     totals.expansion += (values.expanded - arr) * rates.expansion;
     totals.contraction += (arr - values.contracted) * rates.contraction;
@@ -75,12 +99,12 @@ export function forecastRenewals(accounts: Customer[], quarter: number, coverage
     contraction: Math.round(totals.contraction), churn: Math.round(totals.churn) };
 }
 
-export function resolveRenewals(accounts: Customer[], quarter: number, coverage: { csm: number; fde: number }, category: number, draw: () => number, config: Assumptions) {
+export function resolveRenewals(accounts: Customer[], quarter: number, coverage: AccountCoverage, category: number, draw: () => number, config: Assumptions) {
   const totals = emptyMovements();
   const renewals: Renewal[] = [];
   const customers = accounts.map((account) => {
     if (account.dueQuarter === null) return account;
-    const adoption = adoptionAfter(account, coverage, category, (draw() * 2 - 1) * 0.03);
+    const adoption = adoptionCoverage(account, coverage, category, (draw() * 2 - 1) * 0.03);
     if (account.dueQuarter !== quarter) return { ...account, adoption };
     const rates = chances(adoption);
     const roll = draw();

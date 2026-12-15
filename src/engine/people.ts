@@ -4,6 +4,8 @@ import { isRecord } from './company';
 import type { Opportunity } from './game';
 import { organization, ramp, repairReporting, reportingError } from './organization';
 import type { ManagerId } from './organization';
+import { isRegion, openingHubs, regional } from './regions';
+import type { Hub, Region } from './regions';
 
 export { ramp } from './organization';
 
@@ -20,13 +22,22 @@ export const roles = {
   FDE: ['Forward-deployed engineer', 205, 20, 'technical', 1],
 } as const;
 export type Role = keyof typeof roles;
-export const territories = { core: 'North America · Core', midmarket: 'North America · Mid-market', enterprise: 'North America · Enterprise', strategic: 'North America · Strategic' } as const;
+export const territories = {
+  core: 'North America · Core', midmarket: 'North America · Mid-market', enterprise: 'North America · Enterprise', strategic: 'North America · Strategic',
+  'EMEA:midmarket': 'EMEA · Mid-market', 'EMEA:enterprise': 'EMEA · Enterprise', 'EMEA:strategic': 'EMEA · Strategic',
+  'APAC:midmarket': 'APAC · Mid-market', 'APAC:enterprise': 'APAC · Enterprise', 'APAC:strategic': 'APAC · Strategic',
+} as const;
 export type Territory = keyof typeof territories;
+export const territoryRegion = (territory: Territory | null | undefined): Region =>
+  territory?.startsWith('EMEA:') ? 'EMEA' : territory?.startsWith('APAC:') ? 'APAC' : 'NA';
+export const workRegion = (person: Profile): Region => person.region ?? 'NA';
+export const coverageRegion = (employee: Employee): Region => employee.territory ? territoryRegion(employee.territory) : workRegion(employee);
 const skills = ['selling', 'technical', 'coaching', 'execution', 'domain', 'resilience', 'potential', 'variability'] as const;
 type Attribute = typeof skills[number];
 export interface Compensation { baseAnnual: number; variableAnnual: number }
 export interface Profile {
   id: number; name: string; role: Role; location: string; experience: number;
+  region?: Region;
   domain: string; attributes: Record<Attribute, number>;
 }
 export interface Candidate extends Profile { expectedComp: Compensation; availableThrough: number }
@@ -42,7 +53,10 @@ export type PersonnelAction =
   | { kind: 'report'; id: number; managerId: ManagerId }
   | { kind: 'assign'; id: number; territory: Territory | null };
 
-export const benchmark = (role: Role): Compensation => ({ baseAnnual: roles[role][1] * 100_000, variableAnnual: roles[role][2] * 100_000 });
+export const benchmark = (role: Role, region: Region = 'NA'): Compensation => ({
+  baseAnnual: Math.round(roles[role][1] * 100_000 * regional[region].pay),
+  variableAnnual: Math.round(roles[role][2] * 100_000 * regional[region].pay),
+});
 const ote = (comp: Compensation) => comp.baseAnnual + comp.variableAnnual;
 export const promotion = (role: Role): Role | undefined => role === 'AE' ? 'FrontlineManager' : role === 'FrontlineManager' ? 'RegionalVP' : undefined;
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
@@ -55,7 +69,11 @@ const managerValue = (value: unknown): value is ManagerId => value === 'player' 
 
 const given = ['Avery', 'Emery', 'Jordan', 'Kai', 'Morgan', 'Quinn', 'Rowan', 'Sage', 'Taylor', 'Blair', 'Drew', 'Kit', 'Riley', 'Shay', 'Ellis'];
 const family = ['Ashford', 'Benton', 'Clarke', 'Darrow', 'Emberly', 'Finch', 'Grove', 'Hartwell', 'Ives', 'Jensen', 'Keene', 'Linden', 'Marlow', 'North', 'Vale'];
-const locations = ['New York', 'Austin', 'Seattle', 'Toronto', 'Chicago', 'Denver', 'Boston'];
+const locations = {
+  NA: ['New York', 'Austin', 'Seattle', 'Toronto', 'Chicago', 'Denver', 'Boston'],
+  EMEA: ['London', 'Dublin', 'Berlin', 'Amsterdam', 'Paris', 'Dubai'],
+  APAC: ['Singapore', 'Sydney', 'Tokyo', 'Seoul', 'Bengaluru', 'Hong Kong'],
+};
 const domains = ['Enterprise software', 'Financial services', 'Healthcare', 'Data infrastructure'];
 function pick<T>(values: T[], draw: () => number) { return values[Math.min(values.length - 1, Math.floor(draw() * values.length))]; }
 function triangular(draw: () => number, min: number, mode: number, max: number) {
@@ -63,27 +81,29 @@ function triangular(draw: () => number, min: number, mode: number, max: number) 
   return u < (mode - min) / (max - min) ? min + Math.sqrt(u * (max - min) * (mode - min))
     : max - Math.sqrt((1 - u) * (max - min) * (max - mode));
 }
-function profile(id: number, role: Role, draw: () => number): Profile {
+function profile(id: number, role: Role, draw: () => number, region: Region = 'NA'): Profile {
   const name = `${pick(given, draw)} ${pick(family, draw)}`;
-  const location = pick(locations, draw);
+  const location = pick(locations[region], draw);
   const domain = pick(domains, draw);
   const experience = 1 + Math.floor(draw() * 20);
   const attributes = Object.fromEntries(skills.map((skill) => [skill, skill === 'potential'
     ? triangular(draw, 0.25, 0.60, 0.95) : skill === 'variability' ? 0.05 + draw() * 0.20
     : skill === roles[role][3] ? triangular(draw, 0.35, 0.60, 0.95) : triangular(draw, 0.15, 0.50, 0.85)])) as Profile['attributes'];
-  return { id, role, name, location, domain, experience, attributes };
+  return { id, role, name, location, domain, experience, attributes, ...(region !== 'NA' && { region }) };
 }
-export function recruit(quarter: number, draw: () => number): Candidate[] {
+export function recruit(quarter: number, draw: () => number, hubs: Hub[] = []): Candidate[] {
   let id = quarter * 100;
   const taken = new Set<string>();
-  return (Object.keys(roles) as Role[]).flatMap((role) => Array.from({ length: roles[role][4] }, () => {
-    let person = profile(id++, role, draw);
+  const catalog = (region: Region, count: (role: Role) => number) => (Object.keys(roles) as Role[]).flatMap((role) => Array.from({ length: count(role) }, () => {
+    let person = profile(id++, role, draw, region);
     if (taken.has(person.name)) person = { ...person, name: `${person.name} · ${person.id}` };
     taken.add(person.name);
     const rate = (0.85 + 0.025 * person.experience) * (0.95 + 0.10 * draw());
-    const { baseAnnual, variableAnnual } = benchmark(role);
+    const { baseAnnual, variableAnnual } = benchmark(role, region);
     return { ...person, availableThrough: quarter, expectedComp: { baseAnnual: Math.round(baseAnnual * rate), variableAnnual: Math.round(variableAnnual * rate) } };
   }));
+  return [...catalog('NA', (role) => roles[role][4]), ...hubs.filter(({ region }) => region !== 'NA')
+    .flatMap(({ region, opensQuarter }) => catalog(region, (role) => opensQuarter <= quarter || ['AE', 'SE', 'CSM'].includes(role) ? 1 : 0))];
 }
 
 export function openingRoster(config: Assumptions): Employee[] {
@@ -104,6 +124,7 @@ export function isPersonnelAction(value: unknown): value is PersonnelAction {
 
 function isProfile(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && integer(value.id, 0, 2199) && has(roles, value.role)
+    && (value.region === undefined || isRegion(value.region))
     && [value.name, value.location, value.domain].every((text) => typeof text === 'string' && text.length > 0 && text.length <= 100)
     && integer(value.experience, 1, 20) && isRecord(value.attributes) && skills.every((skill) => rate((value.attributes as Record<string, unknown>)[skill]));
 }
@@ -119,7 +140,7 @@ export function isCandidate(value: unknown, quarter: number): value is Candidate
     && integer(value.id, quarter * 100, quarter * 100 + 99);
 }
 
-export function preparePersonnel(roster: Employee[], candidates: Candidate[], actions: PersonnelAction[], quarter: number):
+export function preparePersonnel(roster: Employee[], candidates: Candidate[], actions: PersonnelAction[], quarter: number, hubs: Hub[] = openingHubs()):
   { employees: Employee[]; fired: Employee[]; transferred: Set<number>; reparented: number } | { error: string } {
   const employees = new Map(roster.map((employee) => [employee.id, employee]));
   const fired: Employee[] = [];
@@ -143,7 +164,9 @@ export function preparePersonnel(roster: Employee[], candidates: Candidate[], ac
       if (ote(action.comp) < Math.ceil(0.9 * ote(candidate.expectedComp))) return { error: 'Offer at least 90% of expected total compensation.' } as const;
       const { availableThrough: hiredQuarter, expectedComp, ...person } = candidate;
       if (!validComp(expectedComp)) return { error: 'Invalid candidate compensation.' } as const;
-      employees.set(action.id, { ...person, hiredQuarter, roleStartQuarter: quarter, territory: 'core', comp: action.comp, morale: 0.75, managerId: 'player' });
+      const region = workRegion(person);
+      employees.set(action.id, { ...person, hiredQuarter, roleStartQuarter: quarter, territory: region === 'NA' ? 'core'
+        : person.role === 'AE' ? `${region}:enterprise` : null, comp: action.comp, morale: 0.75, managerId: 'player' });
       continue;
     }
     if (!employee) return { error: 'This employee is not on the roster.' } as const;
@@ -165,6 +188,9 @@ export function preparePersonnel(roster: Employee[], candidates: Candidate[], ac
       employees.set(action.id, { ...employee, managerId: action.managerId });
     } else {
       if (employee.role !== 'AE') return { error: 'Only account executives own territories.' } as const;
+      if (action.territory && !hubs.some(({ region }) => region === territoryRegion(action.territory))) {
+        return { error: 'Commit the destination hub before assigning its territories.' } as const;
+      }
       if (employee.territory !== action.territory) transferred.add(action.id);
       employees.set(action.id, { ...employee, territory: action.territory });
     }
@@ -206,12 +232,13 @@ export function personnelEffects(employees: Employee[], quarter: number, opening
   return { aEs, quota, technical, enablement, pipeline, csm, fde };
 }
 
-export function updatePeople(employees: Employee[], quarter: number, teamAttainment: number | null, individual: Map<number, number>, draw: () => number) {
+export function updatePeople(employees: Employee[], quarter: number, teamAttainment: number | null, individual: Map<number, number>, draw: () => number, regionalAttainment?: Record<Region, number | null>) {
   const departures: Employee[] = [];
   const org = organization(employees, quarter);
   const remaining = employees.flatMap((employee) => {
-    const attainment = clamp(employee.role === 'AE' ? individual.get(employee.id) ?? 1 : teamAttainment ?? 1, 0, 2);
-    const pay = clamp(ote(employee.comp) / ote(benchmark(employee.role)), 0.5, 1.5);
+    const attainment = clamp(employee.role === 'AE' ? individual.get(employee.id) ?? 1
+      : (regionalAttainment ? regionalAttainment[coverageRegion(employee)] : teamAttainment) ?? 1, 0, 2);
+    const pay = clamp(ote(employee.comp) / ote(benchmark(employee.role, workRegion(employee))), 0.5, 1.5);
     const { coaching, overload } = org.coachingFor(employee);
     const morale = clamp(employee.morale + 0.08 * (attainment - 1) + 0.06 * (coaching - 0.65)
       - 0.05 * overload + 0.12 * (pay - 1), 0, 1);

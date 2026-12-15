@@ -87,7 +87,7 @@ export function validateSetup(draft: SetupDraft): { company: Company; seed: numb
   };
 }
 
-export function salesAssumptions(company: Company, config: Assumptions = assumptions, territory?: Segment) {
+export function salesAssumptions(company: Company, config: Assumptions = assumptions, territory?: Segment, region: keyof typeof regions = 'NA') {
   const { focus } = company;
   const segment = territory ?? (focus.kind === 'segment' ? focus.segment : 'enterprise');
   const profile = segment === 'enterprise'
@@ -102,7 +102,7 @@ export function salesAssumptions(company: Company, config: Assumptions = assumpt
       : categories[company.category],
     pricing: pricingModels[company.pricing],
     focusMultiplier: focus.kind === 'vertical' ? (match + 2 * other) / 3
-      : (focus.kind === 'geographic' && focus.region !== 'NA') || (focus.kind === 'segment' && focus.segment !== segment) ? other : match,
+      : (focus.kind === 'geographic' && focus.region !== region) || (focus.kind === 'segment' && focus.segment !== segment) ? other : match,
     openingWin: config.baseWin,
   };
 }
