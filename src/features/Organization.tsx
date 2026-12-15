@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Group, NativeSelect, Paper, Text, Title } from '@mantine/core';
 import { forecast } from '../engine/game';
 import type { GameState, QuarterPlan } from '../engine/game';
-import { organization, reportingError } from '../engine/organization';
+import { organization, ramp, reportingError } from '../engine/organization';
 import type { ManagerId } from '../engine/organization';
 import { personnelEffects, preparePersonnel, roles } from '../engine/people';
 import type { Employee, PersonnelAction } from '../engine/people';
@@ -22,6 +22,7 @@ export function Organization({ game, plan, blocked, onActions }: {
   const org = organization(employees, quarter);
   const cro = org.leaders.get('player')!;
   const overloaded = [...org.leaders.values()].filter(({ overload }) => overload > 0).length;
+  const rampingLeader = employees.some((employee) => org.leaders.has(employee.id) && ramp(employee, quarter) < 1);
   const coverage = personnelEffects(employees, quarter, game.arr);
   const original = actions.filter(({ kind }) => kind !== 'report');
   const comparison = playing ? forecast(game, { ...plan, actions: original }) : null;
@@ -80,10 +81,12 @@ export function Organization({ game, plan, blocked, onActions }: {
             <thead><tr><th scope="col">Base case</th><th scope="col">Before edits</th><th scope="col">Planned</th></tr></thead>
             <tbody>
               <tr><th scope="row">CRO direct reports</th><td>{comparison.croReports} / {cro.span}</td><td>{projection.croReports} / {cro.span}</td></tr>
-              <tr><th scope="row">Eligible deal win odds</th><td>{winRate(comparison.base.winProbability)}</td><td>{winRate(projection.base.winProbability)}</td></tr>
+              <tr><th scope="row">Average effective AE coaching</th><td>{rate(comparison.aeCoaching)}</td><td>{rate(projection.aeCoaching)}</td></tr>
+              <tr><th scope="row">Eligible deal win odds</th><td>{rate(comparison.base.winProbability)}</td><td>{rate(projection.base.winProbability)}</td></tr>
               <tr><th scope="row">New ARR</th><td>{dollars(comparison.base.newArr)}</td><td>{dollars(projection.base.newArr)}</td></tr>
             </tbody>
           </table>
+          {rampingLeader && <Text size="sm" c="var(--muted)">A new leader is still ramping. Delegation can free up CRO capacity while lowering AE coaching and deal win odds in the near term.</Text>}
         </>}
         <dl className="actuals">
           <div><dt>Technical coverage</dt><dd>{percent(coverage.technical)}</dd></div>
@@ -104,7 +107,7 @@ export function Organization({ game, plan, blocked, onActions }: {
   </Paper>;
 }
 
-const winRate = (value: number | null) => value === null ? '—' : percent(value);
+const rate = (value: number | null) => value === null ? '—' : percent(value);
 
 function ReportingEditor({ employee, roster, blocked, onQueue }: {
   employee: Employee; roster: ReadonlyMap<number, Employee>; blocked: boolean; onQueue: (managerId: ManagerId) => void;

@@ -99,6 +99,7 @@ export function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const imported = useRef(0);
   const save = loaded.kind === 'ready' ? loaded.save : null;
+  const saveNotice = notice || (loaded.kind === 'ready' ? loaded.migrationNotice : undefined);
   const game = save?.state;
   const quarter = (game?.completedQuarter ?? 0) + 1;
   const plan = game ? { gameId: game.gameId, targetQuarter: quarter, boostPipeline: boost, actions } : null;
@@ -145,7 +146,9 @@ export function App() {
       return;
     }
     if (loaded.raw !== null && !window.confirm('Replace the current browser save with the imported run?')) return;
-    if (persist(makeSave(incoming.save.state, (save?.revision ?? 0) + 1))) setNotice('Run imported.');
+    if (persist(makeSave(incoming.save.state, (save?.revision ?? 0) + 1))) {
+      setNotice(incoming.migrationNotice ? `Run imported. ${incoming.migrationNotice}` : 'Run imported.');
+    }
   }
 
   return (
@@ -177,7 +180,7 @@ export function App() {
           </Alert>
         ) : null}
         {error && <Alert className="save-message" role="alert" color="red">{error}</Alert>}
-        {notice && <Text className="save-message" role="status" c="teal.3">{notice}</Text>}
+        {saveNotice && <Text className="save-message" role="status" c="teal.3">{saveNotice}</Text>}
         {pending && (
           <Alert className="save-message" color="orange" title="Changes not saved">
             <Text size="sm">{pending.message}</Text>

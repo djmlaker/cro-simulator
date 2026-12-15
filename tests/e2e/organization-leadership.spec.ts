@@ -31,6 +31,10 @@ test('compares direct and delegated spans with the keyboard and commits the repo
   await expect(reportsTo).toHaveValue(manager!);
   await org.getByRole('button', { name: 'Queue reporting change' }).press('Enter');
   await expect(span).toHaveText(['6 / 5', '5 / 5']);
+  const coaching = forecast.getByRole('row', { name: 'Average effective AE coaching' }).getByRole('cell');
+  await expect(coaching).toHaveText(['54.2%', /\d+\.\d%/]);
+  await expect(coaching.nth(1)).not.toHaveText(await coaching.nth(0).innerText());
+  await expect(forecast.getByText(/A new leader is still ramping/)).toBeVisible();
   await expect(odds.nth(1)).not.toHaveText(await odds.nth(0).innerText());
   const team = tree.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Edit reporting for ${managerName}` }) });
   await expect(team.getByText('Morgan Emberly', { exact: true })).toBeVisible();

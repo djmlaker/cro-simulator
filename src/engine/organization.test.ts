@@ -49,6 +49,8 @@ it('applies ramp and spans to coaching, and changes forecast, realized wins and 
   expect(org.coachingFor(ramping[0]).coaching).toBeCloseTo(0.8 * 0.9 * 0.5 + 0.2 * 0.75);
   const overloaded = forecast(game, plan(game))!;
   const delegated = forecast(game, plan(game, delegation))!;
+  expect(overloaded.aeCoaching).toBeCloseTo(0.65 * 5 / 7);
+  expect(delegated.aeCoaching).toBeCloseTo(0.8 * 0.9 + 0.2 * 0.75);
   expect(delegated.base.winProbability! - overloaded.base.winProbability!)
     .toBeCloseTo(0.10 * (0.8 * 0.9 + 0.2 * 0.75 - 0.65 * 5 / 7));
   const turn = (actions: PersonnelAction[]) => advanceQuarter(game, plan(game, actions), assumptions, {
@@ -62,6 +64,18 @@ it('applies ramp and spans to coaching, and changes forecast, realized wins and 
   expect(healthy.state.employees[0].morale).toBeGreaterThan(direct.state.employees[0].morale);
   expect(healthy.result.leadership).toMatchObject({ croReports: 3, overloadedLeaders: 0, reparented: 0 });
   expect(healthy.result.endCash).toBe(healthy.result.openingCash + healthy.result.collections - healthy.result.outflows);
+});
+
+it('shows lower effective AE coaching and win odds when delegating to a ramping leader despite freeing CRO capacity', () => {
+  const initial = fixture();
+  const game = { ...initial, employees: initial.employees.map((employee) => employee.id === 9
+    ? { ...employee, roleStartQuarter: 1, attributes: { ...employee.attributes, coaching: 0.5 } } : employee) };
+  const direct = forecast(game, plan(game))!;
+  const delegated = forecast(game, plan(game, delegation))!;
+  expect(delegated.croReports).toBeLessThan(direct.croReports);
+  expect(delegated.aeCoaching).toBeCloseTo(0.8 * 0.5 * 0.5 + 0.2 * 0.75);
+  expect(delegated.aeCoaching!).toBeLessThan(direct.aeCoaching!);
+  expect(delegated.base.winProbability!).toBeLessThan(direct.base.winProbability!);
 });
 
 it('reparents on dismissal or voluntary departure and accepts an explicit replacement after dismissal', () => {

@@ -78,5 +78,8 @@ export function organization(employees: Employee[], quarter: number) {
       overload: lead.overload,
     };
   }
-  return { leaders, coachingFor };
+  function averageCoaching(team: Employee[]) {
+    return team.length ? team.reduce((sum, employee) => sum + coachingFor(employee).coaching, 0) / team.length : null;
+  }
+  return { leaders, coachingFor, averageCoaching };
 }

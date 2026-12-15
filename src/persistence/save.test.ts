@@ -41,7 +41,7 @@ describe('local run persistence', () => {
   it('imports a pretty-printed M4 backup above the former 1 MiB cap', async () => {
     const save = recruitMidMarket(20, 3, true);
     const raw = JSON.stringify({ ...save, schemaVersion: 4, rulesetVersion: 'm4-na-v1' },
-      (key, value) => ['managerId', 'leadership', 'croReports', 'winProbability'].includes(key) ? undefined : value, 2);
+      (key, value) => ['managerId', 'leadership', 'croReports', 'aeCoaching', 'winProbability'].includes(key) ? undefined : value, 2);
     const backup = new Blob([raw]);
     expect(backup.size).toBeGreaterThan(1024 * 1024);
     const imported = await readSaveBackup(backup);
@@ -137,18 +137,30 @@ describe('local run persistence', () => {
   it('migrates an M4 run with its roster, history, and RNG intact without backfilling leadership results', async () => {
     const save = recruitMidMarket(3, 1, false);
     const raw = JSON.stringify({ ...save, schemaVersion: 4, rulesetVersion: 'm4-na-v1' },
-      (key, value) => ['managerId', 'leadership', 'croReports', 'winProbability'].includes(key) ? undefined : value);
+      (key, value) => ['managerId', 'leadership', 'croReports', 'aeCoaching', 'winProbability'].includes(key) ? undefined : value);
     const legacy = JSON.parse(raw).state;
     const migrated = await readSaveBackup(new Blob([raw]));
     if ('error' in migrated) throw new Error(migrated.error);
+    expect(migrated.migrationNotice).toContain('leadership spans now affect coaching and morale');
+    expect(migrated.migrationNotice).toContain(`over capacity (${save.state.employees.length} direct reports; span 5)`);
     expect(migrated.save).toMatchObject({ schemaVersion: 5, rulesetVersion: 'm5-na-v1', revision: save.revision });
     expect(migrated.save.state).toEqual({ ...legacy, employees: save.state.employees });
     expect(migrated.save.state.employees.every(({ managerId }) => managerId === 'player')).toBe(true);
+    expect(decodeSave(serializeSave(migrated.save))).not.toHaveProperty('migrationNotice');
     const resumed = step(migrated.save.state);
     expect(resumed.history.slice(0, -1)).toEqual(legacy.history);
     expect(resumed.lastResult?.leadership).toBeDefined();
     const invalid = { ...resumed, employees: resumed.employees.map((employee, i) => i === 0 ? { ...employee, managerId: employee.id } : employee) };
     expect(decodeSave(serializeSave(makeSave(invalid, 5))).kind).toBe('invalid');
+  });
+
+  it('announces leadership rules for an opening M4 roster without an overload warning', () => {
+    const save = makeSave(createGame(demoSeed), 1);
+    const raw = JSON.stringify({ ...save, schemaVersion: 4, rulesetVersion: 'm4-na-v1' },
+      (key, value) => key === 'managerId' ? undefined : value);
+    const loaded = loadSave(memoryStorage(raw));
+    expect(loaded).toMatchObject({ kind: 'ready',
+      migrationNotice: 'M4 save upgraded: leadership spans now affect coaching and morale. All employees initially report to the CRO.' });
   });
 
   it('preserves an invalid save and rejects unsupported versions and broken accounting', () => {

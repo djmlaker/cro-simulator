@@ -209,6 +209,7 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
     severance: payroll(employees, fired, new Map(), config).severance,
     headcount: employees.length,
     croReports: org.leaders.get('player')!.children.length,
+    aeCoaching: org.averageCoaching(effects.aEs),
     low: estimate(-config.demandHalfRange, -0.05, 0.03),
     base: estimate(0, 0, 0),
     high: estimate(config.demandHalfRange, 0.05, -0.03),
@@ -317,7 +318,7 @@ export function advanceQuarter(
     leadership: {
       croReports: org.leaders.get('player')!.children.length,
       overloadedLeaders: [...org.leaders.values()].filter(({ overload }) => overload > 0).length,
-      aeCoaching: effects.aEs.length ? effects.aEs.reduce((sum, employee) => sum + org.coachingFor(employee).coaching, 0) / effects.aEs.length : null,
+      aeCoaching: org.averageCoaching(effects.aEs),
       enablement: effects.enablement, reparented: personnel.reparented + reparented,
     },
   };
