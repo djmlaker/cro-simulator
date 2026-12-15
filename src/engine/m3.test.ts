@@ -1,3 +1,4 @@
+import { declineEvent } from './eventPlan.test-helper';
 import { expect, it } from 'vitest';
 import { demoSeed } from './assumptions';
 import { advanceQuarter, createGame, forecast } from './game';
@@ -5,7 +6,7 @@ import { createDraws } from './rng';
 
 it('resolves the documented Q1 from controlled deal and renewal draws and preserves the chosen forecast', () => {
   const opening = createGame(demoSeed);
-  const plan = { gameId: opening.gameId, targetQuarter: 1, boostPipeline: false };
+  const plan = { gameId: opening.gameId, targetQuarter: 1, boostPipeline: false, ...declineEvent(opening.pendingEvent) };
   const preview = forecast(opening, plan);
   const { state: rng } = createDraws(opening.rng);
   const renewals = [0.90, 0.90, 0.25, 0.10, 0.01].flatMap((outcome) => [0.5, outcome]);

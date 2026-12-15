@@ -1,3 +1,4 @@
+import { declineEvent } from './eventPlan.test-helper';
 import { expect, it } from 'vitest';
 import { assumptions } from './assumptions';
 import { advanceQuarter, createGame, forecast } from './game';
@@ -7,7 +8,7 @@ import type { PersonnelAction } from './people';
 import { createDraws } from './rng';
 
 const plan = (state: GameState, actions: PersonnelAction[] = []) => ({
-  gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false, actions,
+  gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false, actions, ...declineEvent(state.pendingEvent),
 });
 function close(state: GameState, actions: PersonnelAction[] = [], peopleRoll = 0.99) {
   const { state: rng, draw } = createDraws(state.rng);

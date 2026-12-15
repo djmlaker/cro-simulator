@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { advanceQuarter } from './advance';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } } });
 
@@ -30,7 +31,7 @@ test('recruits an AE and support rep, previews their cost, and manages the roste
   await expect(staffing().getByText(/Sales engineer · 50.0% ramp/)).toBeVisible();
   await staffing().screenshot({ path: testInfo.outputPath('02-m4-hire-cost-and-ramp.png') });
 
-  await page.getByRole('button', { name: 'Advance quarter' }).click();
+  await advanceQuarter(page);
   await expect(page.getByRole('heading', { name: 'Quarter 1 results' })).toBeVisible();
   await page.reload();
   await expect(roster.getByText('7 employees · 4 AEs')).toBeVisible();
@@ -50,7 +51,7 @@ test('recruits an AE and support rep, previews their cost, and manages the roste
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await staffing().screenshot({ path: testInfo.outputPath('04-m4-mobile-dismissal-preview.png') });
-  await page.getByRole('button', { name: 'Advance quarter' }).click();
+  await advanceQuarter(page);
   await expect(page.getByRole('heading', { name: 'Quarter 2 results' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Quarterly business review' }).getByText(/Dismissed:/)).toBeVisible();
 });

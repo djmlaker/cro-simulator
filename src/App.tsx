@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Alert, Badge, Button, Container, Group, Paper, Switch, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Container, Group, Paper, Text, Title } from '@mantine/core';
 import { assumptions } from './engine/assumptions';
 import { categories, focusLabel, pricingModels } from './engine/company';
 import type { Company } from './engine/company';
@@ -7,12 +7,16 @@ import { dashboardHistory } from './engine/dashboard';
 import { advanceQuarter, boardGoals, createGame, forecast } from './engine/game';
 import type { Forecast, Phase, QuarterResult } from './engine/game';
 import type { PersonnelAction } from './engine/people';
-import { territoryRegion } from './engine/people';
+import { preparePersonnel, territoryRegion } from './engine/people';
 import type { Region } from './engine/regions';
+import { prepareHubs } from './engine/regions';
 import { Customers } from './features/Customers';
 import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
 import { Expansion } from './features/Expansion';
-import { dollars, percent } from './features/format';
+import { confidenceOf, departingEmployeeId, eventCopy, eventId } from './engine/events';
+import type { EventChoice } from './engine/events';
+import { customerName } from './engine/customers';
+import { dollars, percent, period } from './features/format';
 import { Qbr } from './features/Qbr';
 import { Personnel } from './features/Personnel';
 import { Organization } from './features/Organization';
@@ -26,9 +30,17 @@ const wholeUsd = new Intl.NumberFormat('en-US', {
 const count = (value: number) => value.toFixed(1);
 const turnLabel = (quarter: number) => `Year ${Math.ceil(quarter / 4)} · Q${(quarter - 1) % 4 + 1}`;
 
-function ForecastComparison({ baseline, paid, boost }: { baseline: Forecast; paid: Forecast; boost: boolean }) {
-  const selected = boost ? paid : baseline;
-  const range = selected.low.newArr === selected.high.newArr
+function ForecastComparison({ options, selected }: { options: { label: string; preview: Forecast | null }[]; selected: Forecast | null }) {
+  const metrics: [string, (preview: Forecast) => string][] = [
+    ['Event cost', (preview) => wholeUsd.format(preview.eventCost / 100)],
+    ['Financing cash', (preview) => dollars(preview.financing)],
+    ['New opportunities', (preview) => count(preview.base.generated)],
+    ['Average win odds', (preview) => preview.base.winProbability === null ? '—' : percent(preview.base.winProbability)],
+    ['Closing ARR', (preview) => dollars(preview.base.endArr)],
+    ['Net burn', (preview) => dollars(preview.base.netBurn)],
+    ['Closing cash', (preview) => dollars(preview.base.endCash)],
+  ];
+  const range = !selected ? null : selected.low.newArr === selected.high.newArr
     ? dollars(selected.low.newArr) : `${dollars(selected.low.newArr)}–${dollars(selected.high.newArr)}`;
   return (
     <section aria-labelledby="forecast-title" className="forecast">
@@ -37,20 +49,17 @@ function ForecastComparison({ baseline, paid, boost }: { baseline: Forecast; pai
         <thead>
           <tr>
             <th scope="col">Base case</th>
-            <th scope="col" className={!boost ? 'selected' : undefined}>No spend</th>
-            <th scope="col" className={boost ? 'selected' : undefined}>Fund boost</th>
+            {options.map(({ label, preview }) => <th key={label} scope="col" className={preview && selected === preview ? 'selected' : undefined}>{label}</th>)}
           </tr>
         </thead>
         <tbody>
-          <tr><th scope="row">Campaign cost</th><td>—</td><td>{wholeUsd.format(paid.campaignCost / 100)}</td></tr>
-          <tr><th scope="row">New opportunities</th><td>{count(baseline.base.generated)}</td><td>{count(paid.base.generated)}</td></tr>
-          <tr><th scope="row">Closing ARR</th><td>{dollars(baseline.base.endArr)}</td><td>{dollars(paid.base.endArr)}</td></tr>
-          <tr><th scope="row">Closing cash</th><td>{dollars(baseline.base.endCash)}</td><td>{dollars(paid.base.endCash)}</td></tr>
+          {metrics.map(([label, format]) => <tr key={label}><th scope="row">{label}</th>
+            {options.map((option) => <td key={option.label}>{option.preview ? format(option.preview) : '—'}</td>)}
+          </tr>)}
         </tbody>
       </table>
       <Text size="sm" c="var(--muted)" className="forecast-note">
-        Selected plan: {boost ? 'fund boost' : 'no spend'}. Current-quarter new ARR scenario: {range}.
-        {' '}The boost changes future pipeline, not current-quarter wins.
+        {range ? `Current-quarter new ARR scenario: ${range}.` : 'Choose an available response to see its new ARR scenario.'}
       </Text>
     </section>
   );
@@ -69,7 +78,7 @@ function QuarterClose({ result }: { result: QuarterResult | null }) {
             <div><dt>Signed bookings</dt><dd>{dollars(result.bookings)}</dd></div>
             <div><dt>Cash collected</dt><dd>{dollars(result.collections)}</dd></div>
             <div><dt>Net burn</dt><dd>{dollars(result.netBurn)}</dd></div>
-            <div><dt>Campaign cost</dt><dd>{dollars(result.campaignCost)}</dd></div>
+            <div><dt>{result.eventCost === undefined ? 'Campaign cost' : 'Event cost'}</dt><dd>{dollars(result.eventCost ?? result.campaignCost)}</dd></div>
             <div><dt>Quota attainment</dt><dd>{result.attainment === null ? '—' : percent(result.attainment)}</dd></div>
             <div><dt>Pipeline coverage</dt><dd>{result.pipelineCoverage === null ? '—' : `${result.pipelineCoverage.toFixed(2)}×`}</dd></div>
           </dl>
@@ -94,7 +103,7 @@ const outcomes: Record<Exclude<Phase, 'playing'>, string> = {
 export function App() {
   const [loaded, setLoaded] = useState<LoadedSave>(() => loadSave(browserStorage));
   const [setup, setSetup] = useState(false);
-  const [boost, setBoost] = useState(false);
+  const [response, setResponse] = useState<EventChoice['optionId']>();
   const [actions, setActions] = useState<PersonnelAction[]>([]);
   const [openHubs, setOpenHubs] = useState<Region[]>([]);
   const [error, setError] = useState('');
@@ -106,11 +115,70 @@ export function App() {
   const saveNotice = notice || (loaded.kind === 'ready' ? loaded.migrationNotice : undefined);
   const game = save?.state;
   const quarter = (game?.completedQuarter ?? 0) + 1;
-  const plan = game ? { gameId: game.gameId, targetQuarter: quarter, boostPipeline: boost, actions, openHubs } : null;
-  const baseline = game && plan && forecast(game, { ...plan, boostPipeline: false });
-  const paid = game && plan && forecast(game, { ...plan, boostPipeline: true });
+  const event = game?.pendingEvent;
+  const copy = event && eventCopy[event.kind];
+  const choiceFor = (optionId: EventChoice['optionId']): EventChoice | undefined =>
+    event ? { eventId: eventId(quarter, event.kind), optionId } : undefined;
+  const choice = response && choiceFor(response);
+  const departing = departingEmployeeId(event, choice);
+  const effectiveActions = actionsForDeparture(actions, departing);
+  const plan = game ? { gameId: game.gameId, targetQuarter: quarter, actions: effectiveActions, openHubs,
+    ...(choice && { eventChoice: choice }) } : null;
+  const preview = (optionId: EventChoice['optionId']) => {
+    if (!game || !plan) return null;
+    const eventChoice = choiceFor(optionId);
+    return forecast(game, { ...plan, actions: actionsForDeparture(actions, departingEmployeeId(event, eventChoice)), eventChoice });
+  };
+  const decline = preview('decline');
+  const respond = event ? preview('respond') : null;
+  const selected = event ? response === 'respond' ? respond : response === 'decline' ? decline : null : decline;
+  const needsResponse = Boolean(event && !response);
+  const projection = needsResponse && game && plan ? forecast(game, plan) : selected;
+  const target = event?.kind === 'attrition' ? game?.employees.find(({ id }) => id === event.subject)?.name
+    : event?.kind === 'major-deal' ? customerName(`deal-${event.subject}`)
+    : event?.kind === 'escalation' ? customerName(event.subject)
+    : event?.kind === 'board' ? 'Board confidence and company-wide pipeline'
+    : event?.kind === 'fundraising' ? 'Company cash'
+    : event?.kind === 'competition' ? 'All eligible deals' : 'Company-wide pipeline';
+  const funding = game?.history.filter(({ financing }) => Boolean(financing)) ?? [];
   const rows = game ? dashboardHistory(game) : null;
   const showSetup = setup || !game;
+
+  function actionsForDeparture(queued: PersonnelAction[], departing: number | null) {
+    return queued.filter((action) => !reportsToDeparting(action, departing));
+  }
+
+  function reportsToDeparting(action: PersonnelAction, employeeId: number | null) {
+    return action.kind === 'report' && action.managerId === employeeId;
+  }
+
+  function updateActions(next: PersonnelAction[]): string | null {
+    if (!game) return null;
+    const updatedReports = new Set(next.filter((action) => action.kind === 'report').map(({ id }) => id));
+    const unavailable = new Set([
+      ...actions.filter((action) => action.kind === 'hire' && !next.includes(action)).map(({ id }) => id),
+      ...next.filter((action) => action.kind === 'fire').map(({ id }) => id),
+    ]);
+    const draft = [
+      ...actions.filter((action) => next.includes(action) || (reportsToDeparting(action, departing) && !updatedReports.has(action.id))),
+      ...next.filter((action) => !actions.includes(action)),
+    ].filter((action) => action.kind !== 'report' || (!unavailable.has(action.id)
+      && (action.managerId === 'player' || !unavailable.has(action.managerId))));
+
+    const expansion = prepareHubs(game.hubs, openHubs, quarter);
+    const hubs = 'error' in expansion ? game.hubs : expansion.hubs;
+    const validate = (queued: PersonnelAction[]) => preparePersonnel(game.employees, game.candidates, queued, quarter, hubs);
+    const canceledPromotion = actions.some((action) => action.kind === 'promote' && !next.includes(action));
+    const queued: PersonnelAction[] = [];
+    for (const action of draft) {
+      if (canceledPromotion && action.kind === 'report' && 'error' in validate([...queued, action])) continue;
+      queued.push(action);
+    }
+    const result = validate(actionsForDeparture(queued, departing));
+    if ('error' in result) return result.error;
+    setActions(queued);
+    return null;
+  }
 
   function persist(next: SaveEnvelope) {
     setError('');
@@ -122,7 +190,7 @@ export function App() {
     }
     setLoaded({ kind: 'ready', raw: result.raw, save: next });
     setPending(null);
-    setBoost(false);
+    setResponse(undefined);
     setActions([]);
     setOpenHubs([]);
     setSetup(false);
@@ -136,7 +204,7 @@ export function App() {
   }
 
   function advance() {
-    if (!game || !plan || !save || pending) return;
+    if (!game || !plan || !save || pending || needsResponse) return;
     const next = advanceQuarter(game, plan);
     if ('error' in next) setError(next.error);
     else persist(makeSave(next.state, save.revision + 1));
@@ -193,7 +261,7 @@ export function App() {
               {pending.conflict
                 ? <Button size="xs" onClick={() => window.location.reload()}>Reload saved run</Button>
                 : <Button size="xs" onClick={() => persist(pending.save)}>Retry save</Button>}
-              <Button size="xs" variant="default" onClick={() => { setPending(null); setBoost(false); setActions([]); setOpenHubs([]); }}>Discard unsaved changes</Button>
+              <Button size="xs" variant="default" onClick={() => { setPending(null); setResponse(undefined); setActions([]); setOpenHubs([]); }}>Discard unsaved changes</Button>
             </Group>
           </Alert>
         )}
@@ -218,27 +286,33 @@ export function App() {
               </div>
               {game.phase === 'playing' && <Badge variant="light" color="teal">{turnLabel(quarter)}</Badge>}
             </Group>
-            {baseline && paid && game.phase === 'playing' ? (
+            {game.phase === 'playing' ? (
               <>
                 <Text size="sm" c="var(--muted)" mt="sm">
-                  Board targets: close at or above {dollars(boardGoals(game.arr).arr)} ARR, burn no more than {dollars(boardGoals(game.arr).burn)}, and retain at least {percent(boardGoals(game.arr).retention)} net revenue.
+                  Board confidence: {confidenceOf(game)}/100. Board targets: grow ARR by 10% to at least {dollars(boardGoals(game.arr).arr)} and burn no more than {dollars(boardGoals(game.arr).burn)}.
                 </Text>
-                <div className="decision">
-                  <Switch
-                    label="Fund pipeline boost"
-                    description={paid.generatedEligibleQuarter <= assumptions.horizon
-                      ? `Pay now to qualify more opportunities for Quarter ${paid.generatedEligibleQuarter}.`
-                      : 'New opportunities would mature after this run ends.'}
-                    checked={boost}
-                    disabled={!!pending}
-                    onChange={(event) => setBoost(event.currentTarget.checked)}
-                  />
-                </div>
-                <ForecastComparison baseline={baseline} paid={paid} boost={boost} />
-                <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {actions.length + openHubs.length} queued</Text>
-                <Button color="teal" disabled={!!pending} onClick={advance}>Advance quarter</Button>
+                {event && copy ? <fieldset className="decision" disabled={!!pending}>
+                  <legend>{copy[0]}{event.kind === 'fundraising' && ` · ${dollars(event.amount)}`}</legend>
+                  <Text size="sm">Target: {target}</Text>
+                  <div><label><input type="radio" name="event" checked={response === 'decline'} disabled={!decline}
+                    onChange={() => setResponse('decline')} /> {copy[2]}</label>
+                    <Text size="sm" c="var(--muted)">{copy[4]}{event.kind === 'attrition' && ' Queued reporting changes to this employee are ignored while this response is selected.'}</Text></div>
+                  <div><label><input type="radio" name="event" checked={response === 'respond'} disabled={!respond}
+                    onChange={() => setResponse('respond')} /> {copy[1]}{copy[5] > 0 && ` · ${dollars(copy[5])}`}</label>
+                    <Text size="sm" c="var(--muted)">{copy[3]}{!respond && ' Unavailable with the current plan.'}</Text></div>
+                </fieldset> : <Text size="sm" my="sm">No strategic event this quarter.</Text>}
+                {funding.length > 0 && <Text size="sm" my="sm">
+                  Last financing: {dollars(funding.at(-1)!.financing!)} in {period(funding.at(-1)!.quarter)}.
+                  {' '}{quarter - funding.at(-1)!.quarter < 6 ? 'Financing cooldown is active.' : 'Financing cooldown has ended.'}
+                </Text>}
+                <ForecastComparison options={copy ? [{ label: copy[2], preview: decline }, { label: copy[1], preview: respond }]
+                  : [{ label: 'Current plan', preview: decline }]} selected={selected} />
+                <Text size="sm" mb="sm"><a href="#expansion-title">Global expansion</a> · <a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {effectiveActions.length + openHubs.length} queued</Text>
+                {needsResponse && <Text id="event-response-required" size="sm" mb="xs">Choose a response to the strategic event before advancing.</Text>}
+                <Button color="teal" disabled={!!pending || !selected} aria-describedby={needsResponse ? 'event-response-required' : undefined}
+                  onClick={advance}>Advance quarter</Button>
               </>
-            ) : game.phase !== 'playing' && <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}
+            ) : <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}
           </Paper>
           <QuarterClose result={game.lastResult} />
         </div>
@@ -247,15 +321,15 @@ export function App() {
           <Title order={2} id="metrics-title">Operating metrics</Title>
           <DashboardMetrics row={rows[rows.length - 1]} />
         </section>
-        <Expansion game={game} openings={openHubs} blocked={!!pending} projection={(boost ? paid : baseline) ?? null}
+        <Expansion game={game} openings={openHubs} blocked={!!pending} projection={projection}
           onOpenings={(next) => {
-            setActions(actions.filter((action) => action.kind !== 'assign'
+            setActions((queued) => queued.filter((action) => action.kind !== 'assign'
               || !openHubs.includes(territoryRegion(action.territory)) || next.includes(territoryRegion(action.territory))));
             setOpenHubs(next);
           }} />
-        <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={actions} openings={openHubs}
-          projection={(boost ? paid : baseline) ?? null} onActions={setActions} blocked={!!pending} />
-        <Organization key={`${game.gameId}:${quarter}:org`} game={game} plan={plan!} blocked={!!pending} onActions={setActions} />
+        <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={effectiveActions} openings={openHubs}
+          projection={projection} onActions={updateActions} blocked={!!pending} />
+        <Organization key={`${game.gameId}:${quarter}:org`} game={game} plan={plan!} blocked={!!pending} onActions={updateActions} />
         <div className="workspace-grid review-grid" key={game.gameId}>
           <Customers game={game} />
           <Qbr history={game.history} />

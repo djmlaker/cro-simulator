@@ -1,4 +1,4 @@
-const streamTags = { market: 0x6d61726b, pipeline: 0x70697065, deals: 0x6465616c, retention: 0x7265746e, people: 0x70656f70, recruiting: 0x72656372 };
+const streamTags = { market: 0x6d61726b, pipeline: 0x70697065, deals: 0x6465616c, retention: 0x7265746e, people: 0x70656f70, recruiting: 0x72656372, events: 0x6576656e };
 
 export type Stream = keyof typeof streamTags;
 
@@ -26,6 +26,7 @@ export function createRng(seed: number): RngState {
       retention: mix32(masterSeed ^ streamTags.retention),
       people: mix32(masterSeed ^ streamTags.people),
       recruiting: mix32(masterSeed ^ streamTags.recruiting),
+      events: mix32(masterSeed ^ streamTags.events),
     },
   };
 }

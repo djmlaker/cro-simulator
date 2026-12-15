@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { advanceQuarter } from './advance';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } }, launchOptions: { slowMo: 450 } });
 
@@ -22,16 +23,16 @@ test('reviews won deals, churn and expansion against the committed plan and open
   await expect(futureSummary.locator('..').getByText('Evaluation', { exact: true })).toBeVisible();
   await customers.getByText('15 named deals eligible in Q1', { exact: true }).click();
   await customers.getByText('12 named deals in future quarters', { exact: true }).click();
-  const boost = page.getByRole('switch', { name: 'Fund pipeline boost' });
-  await boost.press('Space');
-  await expect(boost).toBeChecked();
+  const response = page.getByRole('radio', { name: 'Keep standard support' });
+  await response.press('Space');
+  await expect(response).toBeChecked();
   await page.getByRole('button', { name: 'Advance quarter' }).click();
 
   const qbr = page.getByRole('region', { name: 'Quarterly business review' });
   await expect(qbr.getByRole('row', { name: /Quarterly NRR/ })).toContainText('96.0%');
   await expect(qbr.getByRole('row', { name: /Quarterly NRR/ })).toContainText('Missed');
   await expect(qbr.getByRole('row', { name: /Quarterly GRR/ })).toContainText('95.0%');
-  await expect(qbr.getByText('Pipeline boost cost', { exact: false })).toContainText('$250K');
+  await expect(qbr.getByText('Customer escalation:', { exact: false })).toContainText('Keep standard support');
   await qbr.getByText('5 renewal outcomes', { exact: true }).click();
   await expect(qbr.getByText('expanded · $250K → $300K', { exact: false })).toBeVisible();
   await expect(qbr.getByText('churned · $250K → $0', { exact: false })).toBeVisible();
@@ -50,7 +51,7 @@ test('reviews won deals, churn and expansion against the committed plan and open
   await expect(metrics.getByText('Churn', { exact: true }).locator('..')).toContainText('$250K');
   await metrics.screenshot({ path: testInfo.outputPath('03-m3-retention-dashboard.png') });
 
-  await page.getByRole('button', { name: 'Advance quarter' }).click();
+  await advanceQuarter(page);
   await page.reload();
   await qbr.getByLabel('Review quarter').selectOption('1');
   await expect(qbr.getByRole('row', { name: /Quarterly NRR/ })).toContainText('96.0%');

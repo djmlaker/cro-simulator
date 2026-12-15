@@ -71,8 +71,10 @@ body {
   border-radius: .6rem;
   background: #111a1d;
 }
-.decision .mantine-Switch-label { font-weight: 700; }
-.decision .mantine-Switch-description { color: var(--muted); margin-top: .25rem; }
+.decision { min-inline-size: 0; }
+.decision legend, .decision label { font-weight: 700; }
+.decision > div { margin-top: .6rem; }
+.decision input { accent-color: var(--accent); }
 .forecast h3 { font-size: .95rem; margin-bottom: .4rem; }
 .forecast table { width: 100%; border-collapse: collapse; font-size: .84rem; }
 .forecast th, .forecast td { text-align: right; padding: .5rem .25rem; border-bottom: 1px solid var(--border); }

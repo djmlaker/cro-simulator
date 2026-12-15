@@ -3,7 +3,7 @@ import type { Assumptions } from './assumptions';
 export type LedgerEntry =
   | { ledger: 'booking'; source: 'new' | 'renewal'; cents: number }
   | { ledger: 'arr'; source: 'new' | 'expansion' | 'contraction' | 'churn'; cents: number }
-  | { ledger: 'cash'; source: 'collection' | 'base' | 'commission' | 'support' | 'delivery' | 'core' | 'campaign' | 'severance' | 'hub-setup' | 'hub-upkeep'; cents: number };
+  | { ledger: 'cash'; source: 'collection' | 'base' | 'commission' | 'support' | 'delivery' | 'core' | 'campaign' | 'severance' | 'hub-setup' | 'hub-upkeep' | 'event' | 'financing'; cents: number };
 
 export function retentionMovements(ledger: LedgerEntry[]) {
   const movement = (source: string) => ledger.find((entry) => entry.ledger === 'arr' && entry.source === source)?.cents ?? 0;
@@ -21,12 +21,15 @@ interface QuarterInput {
   campaignCost: number;
   hubSetup?: number;
   hubUpkeep?: number;
+  eventCost?: number;
+  financing?: number;
   collections?: number;
   pay?: { base: number; commission: number; supportAnnual: number; severance: number };
 }
 
 export function settleQuarter(input: QuarterInput, config: Assumptions) {
-  const { openingArr, openingCash, newArr, dueArr, expansion, contraction, churn, campaignCost, hubSetup = 0, hubUpkeep = 0 } = input;
+  const { openingArr, openingCash, newArr, dueArr, expansion, contraction, churn, campaignCost, hubSetup = 0, hubUpkeep = 0,
+    eventCost = 0, financing = 0 } = input;
   const renewalArr = dueArr + expansion - contraction - churn;
   const endArr = openingArr + newArr + expansion - contraction - churn;
   const growth = openingArr === 0 ? 0 : (endArr - openingArr) / openingArr;
@@ -38,9 +41,9 @@ export function settleQuarter(input: QuarterInput, config: Assumptions) {
   const severance = input.pay?.severance ?? 0;
   const support = Math.round((input.pay?.supportAnnual ?? config.annualSupportVariable * load) / 4 * Math.min(1, Math.max(0, growth / config.growthTarget)));
   const delivery = Math.round(endArr / 4 * config.deliveryRate);
-  const outflows = base + commission + support + delivery + config.coreCost + campaignCost + severance + hubSetup + hubUpkeep;
+  const outflows = base + commission + support + delivery + config.coreCost + campaignCost + severance + hubSetup + hubUpkeep + eventCost;
   const netBurn = outflows - collections;
-  const endCash = openingCash - netBurn;
+  const endCash = openingCash - netBurn + financing;
   const postings: LedgerEntry[] = [
     { ledger: 'booking', source: 'new', cents: newArr },
     { ledger: 'booking', source: 'renewal', cents: renewalArr },
@@ -58,11 +61,13 @@ export function settleQuarter(input: QuarterInput, config: Assumptions) {
     { ledger: 'cash', source: 'severance', cents: -severance },
     { ledger: 'cash', source: 'hub-setup', cents: -hubSetup },
     { ledger: 'cash', source: 'hub-upkeep', cents: -hubUpkeep },
+    { ledger: 'cash', source: 'event', cents: -eventCost },
+    { ledger: 'cash', source: 'financing', cents: financing },
   ];
   return {
     openingArr, openingCash, endArr, endCash, newArr, growth,
     newBookings: newArr, renewalBookings: renewalArr, bookings,
-    collections, netBurn, outflows,
+    collections, netBurn, outflows, eventCost, financing,
     nrr: openingArr === 0 ? null : (openingArr + expansion - contraction - churn) / openingArr,
     grr: openingArr === 0 ? null : (openingArr - contraction - churn) / openingArr,
     ledger: postings.filter(({ cents }) => cents !== 0),

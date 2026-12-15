@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { advanceQuarter } from './advance';
 import { saveKey } from '../../src/persistence/save';
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 1000 } }, launchOptions: { slowMo: 500 } });
@@ -22,12 +23,11 @@ test('creates a company, charts two quarters, reloads and restores a JSON backup
   await expect(page.getByText('Seed 2025')).toBeVisible();
   await expect(page.getByRole('row', { name: /^Opening / })).toContainText('$5M');
   await expect(page.getByRole('row', { name: /^Opening / })).toContainText('$20M');
-  const advance = page.getByRole('button', { name: 'Advance quarter' });
-  await advance.click();
+  await advanceQuarter(page);
   await expect(page.getByRole('heading', { name: 'Quarter 1 results' })).toBeVisible();
   const q1 = page.getByRole('region', { name: 'Quarter 1 results' });
   await expect(q1.getByText('Cash collected', { exact: true }).locator('..')).toContainText('$0');
-  await advance.click();
+  await advanceQuarter(page);
   await expect(page.getByRole('heading', { name: 'Quarter 2 results' })).toBeVisible();
   const history = page.getByRole('region', { name: 'Quarterly history' });
   const q2 = history.getByRole('row', { name: /^Q2 / });
@@ -50,7 +50,7 @@ test('creates a company, charts two quarters, reloads and restores a JSON backup
   ]);
   const backup = testInfo.outputPath(download.suggestedFilename());
   await download.saveAs(backup);
-  await advance.click();
+  await advanceQuarter(page);
   await expect(page.getByRole('heading', { name: 'Quarter 3 results' })).toBeVisible();
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Import save' }).click(),

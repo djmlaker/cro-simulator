@@ -232,7 +232,7 @@ export function personnelEffects(employees: Employee[], quarter: number, opening
   return { aEs, quota, technical, enablement, pipeline, csm, fde };
 }
 
-export function updatePeople(employees: Employee[], quarter: number, teamAttainment: number | null, individual: Map<number, number>, draw: () => number, regionalAttainment?: Record<Region, number | null>) {
+export function updatePeople(employees: Employee[], quarter: number, teamAttainment: number | null, individual: Map<number, number>, draw: () => number, regionalAttainment?: Record<Region, number | null>, retainedId?: number | null) {
   const departures: Employee[] = [];
   const org = organization(employees, quarter);
   const remaining = employees.flatMap((employee) => {
@@ -241,7 +241,7 @@ export function updatePeople(employees: Employee[], quarter: number, teamAttainm
     const pay = clamp(ote(employee.comp) / ote(benchmark(employee.role, workRegion(employee))), 0.5, 1.5);
     const { coaching, overload } = org.coachingFor(employee);
     const morale = clamp(employee.morale + 0.08 * (attainment - 1) + 0.06 * (coaching - 0.65)
-      - 0.05 * overload + 0.12 * (pay - 1), 0, 1);
+      - 0.05 * overload + 0.12 * (pay - 1) + (employee.id === retainedId ? 0.15 : 0), 0, 1);
     const chance = clamp(0.02 + 0.20 * (0.65 - morale) + 0.10 * (1 - pay) + 0.04 * (0.5 - employee.attributes.resilience), 0.005, 0.35);
     const skill = roles[employee.role][3];
     const attributes = ramp(employee, quarter) >= 1

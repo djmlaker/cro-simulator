@@ -76,11 +76,11 @@ function termValues(arr: number) {
 const emptyMovements = () => ({ dueArr: 0, expansion: 0, contraction: 0, churn: 0 });
 
 type Coverage = { csm: number; fde: number };
-type AccountCoverage = Coverage | ((account: Customer) => Coverage & { drag: number });
+type AccountCoverage = Coverage | ((account: Customer) => Coverage & { drag: number; adoptionBonus?: number });
 const adoptionCoverage = (account: Customer, coverage: AccountCoverage, category: number, noise: number) => {
   if (typeof coverage !== 'function') return adoptionAfter(account, coverage, category, noise);
   const local = coverage(account);
-  return adoptionAfter(account, local, category - 0.25 * local.drag, noise);
+  return adoptionAfter(account, local, category - 0.25 * local.drag + (local.adoptionBonus ?? 0), noise);
 };
 
 export function forecastRenewals(accounts: Customer[], quarter: number, coverage: AccountCoverage, category: number, churnShift: number) {

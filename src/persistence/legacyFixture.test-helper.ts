@@ -1,15 +1,16 @@
-import { demoSeed } from '../engine/assumptions';
+import { assumptions, demoSeed } from '../engine/assumptions';
 import { defaultCompany } from '../engine/company';
 import { advanceQuarter, createGame } from '../engine/game';
 import { createDraws } from '../engine/rng';
 
 export function legacyFixture(quarter: number, pricing = defaultCompany.pricing) {
-  let state = createGame(demoSeed, undefined, { ...defaultCompany, pricing }, `m1-na-v1:${demoSeed}`);
+  const config = { ...assumptions, strategicEvents: false };
+  let state = createGame(demoSeed, config, { ...defaultCompany, pricing }, `m1-na-v1:${demoSeed}`);
   while (state.completedQuarter < quarter) {
     const { state: rng, draw } = createDraws(state.rng);
     const turn = advanceQuarter(state, {
       gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline: false,
-    }, undefined, { state: rng, draw: (stream) => stream === 'retention' || stream === 'people' ? 0.99 : draw(stream) });
+    }, config, { state: rng, draw: (stream) => stream === 'retention' || stream === 'people' ? 0.99 : draw(stream) });
     if ('error' in turn) throw new Error(turn.error);
     state = turn.state;
   }

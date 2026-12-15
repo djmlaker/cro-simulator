@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Button, Group, NativeSelect, Paper, Text, Title } from '@mantine/core';
 import { regions } from '../engine/company';
+import { departingEmployeeId } from '../engine/events';
 import { forecast } from '../engine/game';
 import type { GameState, QuarterPlan } from '../engine/game';
-import { organization, ramp, reportingError } from '../engine/organization';
+import { organization, ramp, repairReporting, reportingError } from '../engine/organization';
 import type { ManagerId } from '../engine/organization';
 import { personnelEffects, preparePersonnel, roles } from '../engine/people';
 import type { Employee, PersonnelAction } from '../engine/people';
@@ -11,7 +12,7 @@ import { prepareHubs } from '../engine/regions';
 import { dollars, percent, period } from './format';
 
 export function Organization({ game, plan, blocked, onActions }: {
-  game: GameState; plan: QuarterPlan; blocked: boolean; onActions: (actions: PersonnelAction[]) => void;
+  game: GameState; plan: QuarterPlan; blocked: boolean; onActions: (actions: PersonnelAction[]) => string | null;
 }) {
   const [selectedId, select] = useState<number | null>(null);
   const [message, setMessage] = useState('');
@@ -21,7 +22,10 @@ export function Organization({ game, plan, blocked, onActions }: {
   const expansion = prepareHubs(game.hubs, plan.openHubs ?? [], quarter);
   const hubs = 'error' in expansion ? game.hubs : expansion.hubs;
   const prepared = preparePersonnel(game.employees, game.candidates, actions, quarter, hubs);
-  const employees = 'error' in prepared ? game.employees : prepared.employees;
+  const preparedEmployees = 'error' in prepared ? game.employees : prepared.employees;
+  const departing = departingEmployeeId(game.pendingEvent, plan.eventChoice);
+  const employees = departing === null ? preparedEmployees
+    : repairReporting(preparedEmployees.filter(({ id }) => id !== departing)).employees;
   const roster = new Map(employees.map((employee) => [employee.id, employee]));
   const org = organization(employees, quarter);
   const cro = org.leaders.get('player')!;
@@ -34,11 +38,11 @@ export function Organization({ game, plan, blocked, onActions }: {
   const selected = roster.get(selectedId ?? -1);
 
   function submit(employee: Employee, managerId: ManagerId) {
+    const error = reportingError(employee, managerId, roster);
+    if (error) { setMessage(error); return; }
     const next: PersonnelAction[] = [...actions.filter((action) => !(action.kind === 'report' && action.id === employee.id)),
       { kind: 'report', id: employee.id, managerId }];
-    const validation = preparePersonnel(game.employees, game.candidates, next, quarter, hubs);
-    if ('error' in validation) setMessage(validation.error);
-    else { setMessage(''); onActions(next); }
+    setMessage(onActions(next) ?? '');
   }
 
   function renderReports(managerId: ManagerId) {
@@ -125,9 +129,10 @@ function ReportingEditor({ employee, roster, blocked, onQueue }: {
   const options = [{ value: 'player', label: 'You · Chief revenue officer' },
     ...[...roster.values()].filter(({ id }) => !reportingError(employee, id, roster))
       .map(({ id, name, role }) => ({ value: String(id), label: `${name} · ${roles[role][0]}` }))];
+  const selectedManager = options.some(({ value }) => value === String(manager)) ? manager : employee.managerId;
   return <Group align="end" className="org-editor">
-    <NativeSelect label={`Reports to · ${employee.name}`} value={manager} data={options} disabled={blocked}
+    <NativeSelect label={`Reports to · ${employee.name}`} value={selectedManager} data={options} disabled={blocked}
       onChange={(event) => setManager(event.currentTarget.value === 'player' ? 'player' : Number(event.currentTarget.value))} />
-    <Button variant="light" color="teal" disabled={blocked || manager === employee.managerId} onClick={() => onQueue(manager)}>Queue reporting change</Button>
+    <Button variant="light" color="teal" disabled={blocked || selectedManager === employee.managerId} onClick={() => onQueue(selectedManager)}>Queue reporting change</Button>
   </Group>;
 }

@@ -10,7 +10,7 @@ import { dollars, percent, period } from './format';
 type Props = {
   game: GameState; actions: PersonnelAction[]; projection: Forecast | null;
   openings: Region[];
-  onActions: (actions: PersonnelAction[]) => void; blocked: boolean;
+  onActions: (actions: PersonnelAction[]) => string | null; blocked: boolean;
 };
 
 export function Personnel({ game, actions, projection, openings, onActions, blocked }: Props) {
@@ -27,9 +27,7 @@ export function Personnel({ game, actions, projection, openings, onActions, bloc
   const nextRoster = 'error' in prepared ? game.employees : prepared.employees;
 
   function change(next: PersonnelAction[]) {
-    const validation = preparePersonnel(game.employees, game.candidates, next, quarter, hubs);
-    if ('error' in validation) setMessage(validation.error);
-    else { setMessage(''); onActions(next); }
+    setMessage(onActions(next) ?? '');
   }
 
   return <section className="personnel-section" aria-labelledby="personnel-title">
