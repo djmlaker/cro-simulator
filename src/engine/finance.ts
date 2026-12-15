@@ -1,0 +1,56 @@
+import type { Assumptions } from './assumptions';
+
+export type LedgerEntry =
+  | { ledger: 'booking'; source: 'new' | 'renewal'; cents: number }
+  | { ledger: 'arr'; source: 'new' | 'expansion' | 'contraction' | 'churn'; cents: number }
+  | { ledger: 'cash'; source: 'collection' | 'base' | 'commission' | 'support' | 'delivery' | 'core' | 'campaign'; cents: number };
+
+interface QuarterInput {
+  openingArr: number;
+  openingCash: number;
+  newArr: number;
+  dueArr: number;
+  expansion: number;
+  contraction: number;
+  churn: number;
+  campaignCost: number;
+}
+
+export function settleQuarter(input: QuarterInput, config: Assumptions) {
+  const { openingArr, openingCash, newArr, dueArr, expansion, contraction, churn, campaignCost } = input;
+  const renewalArr = dueArr + expansion - contraction - churn;
+  const endArr = openingArr + newArr + expansion - contraction - churn;
+  const growth = openingArr === 0 ? 0 : (endArr - openingArr) / openingArr;
+  const load = 1 + config.benefitLoad;
+  const collections = newArr + renewalArr;
+  const base = Math.round(config.annualPayrollBase / 4 * load);
+  const commission = Math.round(newArr * config.annualAeVariable / config.annualQuota * load);
+  const support = Math.round(config.annualSupportVariable / 4 * Math.min(1, Math.max(0, growth / config.growthTarget)) * load);
+  const delivery = Math.round(endArr / 4 * config.deliveryRate);
+  const outflows = base + commission + support + delivery + config.coreCost + campaignCost;
+  const netBurn = outflows - collections;
+  const endCash = openingCash - netBurn;
+  const postings: LedgerEntry[] = [
+    { ledger: 'booking', source: 'new', cents: newArr },
+    { ledger: 'booking', source: 'renewal', cents: renewalArr },
+    { ledger: 'arr', source: 'new', cents: newArr },
+    { ledger: 'arr', source: 'expansion', cents: expansion },
+    { ledger: 'arr', source: 'contraction', cents: -contraction },
+    { ledger: 'arr', source: 'churn', cents: -churn },
+    { ledger: 'cash', source: 'collection', cents: collections },
+    { ledger: 'cash', source: 'base', cents: -base },
+    { ledger: 'cash', source: 'commission', cents: -commission },
+    { ledger: 'cash', source: 'support', cents: -support },
+    { ledger: 'cash', source: 'delivery', cents: -delivery },
+    { ledger: 'cash', source: 'core', cents: -config.coreCost },
+    { ledger: 'cash', source: 'campaign', cents: -campaignCost },
+  ];
+  return {
+    openingArr, openingCash, endArr, endCash, newArr, growth,
+    newBookings: newArr, renewalBookings: renewalArr, bookings: collections,
+    collections, netBurn, outflows,
+    nrr: openingArr === 0 ? null : (openingArr + expansion - contraction - churn) / openingArr,
+    grr: openingArr === 0 ? null : (openingArr - contraction - churn) / openingArr,
+    ledger: postings.filter(({ cents }) => cents !== 0),
+  };
+}
