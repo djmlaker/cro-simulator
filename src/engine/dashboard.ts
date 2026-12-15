@@ -12,8 +12,10 @@ export function dashboardHistory(state: GameState, config = assumptions) {
   };
   return [opening, ...state.history.map((result, index) => {
     const { quarter, endArr, endCash, newBookings, netBurn, pipelineCoverage, attainment } = result;
-    const earlier = quarter === 4 ? opening.arr
-      : state.history.find((prior) => prior.quarter === quarter - 4)?.endArr;
+    const priorYearQuarter = quarter - 4;
+    const earlier = priorYearQuarter === 0 ? opening.arr
+      : state.history.find((prior) => prior.quarter === priorYearQuarter)?.endArr
+        ?? state.history.find((prior) => prior.quarter === priorYearQuarter + 1)?.openingArr;
     const growthYear = earlier ? endArr / earlier - 1 : null;
     const projectedAnnual = quarter < 4 ? (endArr / opening.arr) ** (4 / quarter) - 1 : growthYear;
     const recent = state.history.slice(Math.max(0, index - 3), index + 1);
