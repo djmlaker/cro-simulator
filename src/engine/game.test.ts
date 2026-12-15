@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assumptions, demoSeed } from './assumptions';
+import type { Assumptions } from './assumptions';
 import { settleQuarter } from './finance';
 import { advanceQuarter, createGame, forecast } from './game';
 import type { GameState, QuarterPlan } from './game';
@@ -9,7 +10,9 @@ const planFor = (state: GameState, boostPipeline = false): QuarterPlan => ({
   gameId: state.gameId, targetQuarter: state.completedQuarter + 1, boostPipeline,
 });
 
-function step(state: GameState, boost = false, config = assumptions) {
+const legacyConfig = { ...assumptions, strategicEvents: false };
+
+function step(state: GameState, boost = false, config: Assumptions = legacyConfig) {
   const turn = advanceQuarter(state, planFor(state, boost), config);
   if ('error' in turn) throw new Error(turn.error);
   return turn;
@@ -29,7 +32,7 @@ describe('seeded quarter loop', () => {
 
   it('replays matching sequences and diverges under another seed', () => {
     const play = (seed: number) => [true, false, false, true, false].reduce(
-      (state, boost) => step(state, boost).state, createGame(seed),
+      (state, boost) => step(state, boost).state, createGame(seed, legacyConfig),
     );
     expect(play(demoSeed)).toEqual(play(demoSeed));
     expect(play(demoSeed).opportunities).not.toEqual(play(demoSeed + 1).opportunities);
@@ -48,10 +51,10 @@ describe('seeded quarter loop', () => {
   });
 
   it('forecasts without consuming randomness and charges a one-turn boost once', () => {
-    const opening = createGame(demoSeed);
+    const opening = createGame(demoSeed, legacyConfig);
     const original = structuredClone(opening);
-    const plain = forecast(opening, planFor(opening));
-    const boosted = forecast(opening, planFor(opening, true));
+    const plain = forecast(opening, planFor(opening), legacyConfig);
+    const boosted = forecast(opening, planFor(opening, true), legacyConfig);
     expect(boosted?.base.newArr).toBe(plain?.base.newArr);
     expect(boosted!.base.generated).toBeGreaterThan(plain!.base.generated);
     expect(plain!.base.endCash - boosted!.base.endCash).toBe(25_000_000);
@@ -97,7 +100,7 @@ describe('seeded quarter loop', () => {
   });
 
   it('ends immediately at zero cash, even at target ARR', () => {
-    const config = { ...assumptions, openingArr: assumptions.targetArr, coreCost: 5_000_000_000 };
+    const config = { ...legacyConfig, openingArr: assumptions.targetArr, coreCost: 5_000_000_000 };
     const opening = createGame(demoSeed, config);
     const { result } = step(opening, true, config);
     const exact = { ...opening, cash: result.netBurn };

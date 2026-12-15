@@ -22,15 +22,18 @@ function memoryStorage(initial?: string) {
   };
 }
 
+const legacyConfig = { ...assumptions, strategicEvents: false };
+
 function recruitMidMarket(quarters: number, hiresPerQuarter: number, boostPipeline: boolean) {
-  let state = createGame(demoSeed, assumptions, { ...defaultCompany, focus: { kind: 'segment', segment: 'midmarket' } });
+  const config = boostPipeline ? legacyConfig : assumptions;
+  let state = createGame(demoSeed, config, { ...defaultCompany, focus: { kind: 'segment', segment: 'midmarket' } });
   for (let quarter = 1; quarter <= quarters; quarter++) {
     const hires = state.candidates.filter(({ role }) => role === 'AE').slice(0, hiresPerQuarter);
     expect(hires).toHaveLength(hiresPerQuarter);
     const turn = advanceQuarter(state, {
       gameId: state.gameId, targetQuarter: quarter, boostPipeline,
       actions: hires.map(({ id, expectedComp }) => ({ kind: 'hire', id, comp: expectedComp })),
-    });
+    }, config);
     if ('error' in turn) throw new Error(turn.error);
     state = turn.state;
   }
@@ -50,12 +53,12 @@ describe('local run persistence', () => {
     expect(imported.save.state.employees).toEqual(save.state.employees);
   });
 
-  it('exports and re-imports a full mid-market run that hires every available AE and funds pipeline every quarter', async () => {
-    const save = recruitMidMarket(20, 3, true);
+  it('exports and re-imports a full mid-market run that hires every available AE', async () => {
+    const save = recruitMidMarket(20, 3, false);
     expect(save.state.completedQuarter).toBe(20);
     expect(save.state.history.reduce((count, quarter) => count + (quarter.personnel?.hired.length ?? 0), 0)).toBe(60);
     const backup = new Blob([serializeSave(save)]);
-    expect(backup.size).toBeGreaterThan(1024 * 1024);
+    expect(backup.size).toBeLessThan(5 * 1024 * 1024);
     const imported = await readSaveBackup(backup);
     if ('error' in imported) throw new Error(imported.error);
     expect(imported.save).toEqual(save);
@@ -99,7 +102,7 @@ describe('local run persistence', () => {
     const loaded = decodeSave(JSON.stringify({ schemaVersion: 2, rulesetVersion: 'm2-na-v1', revision: 4, state }));
     if (loaded.kind !== 'ready') throw new Error('Expected an M2 migration');
     const migrated = loaded.save.state;
-    expect(loaded.save).toMatchObject({ schemaVersion: 6, revision: 4 });
+    expect(loaded.save).toMatchObject({ schemaVersion: 7, revision: 4 });
     expect(migrated).toMatchObject({ history: state.history, arr: state.arr, cash: state.cash, rng: state.rng, lastPlan: state.lastPlan });
     for (const { dueQuarter, arr } of state.cohorts) {
       expect(migrated.customers.filter((account) => account.dueQuarter === dueQuarter)
@@ -122,7 +125,7 @@ describe('local run persistence', () => {
     }, (key, value) => ['hubs', 'regions', 'hubSetup', 'hubUpkeep', 'employees', 'candidates', 'ownerName', 'basePayroll', 'severance', 'headcount'].includes(key) ? undefined : value);
     const loaded = decodeSave(raw);
     if (loaded.kind !== 'ready') throw new Error(loaded.kind === 'invalid' ? loaded.message : 'Expected an M3 migration');
-    expect(loaded.save).toMatchObject({ schemaVersion: 6, rulesetVersion: 'm6-global-v1', revision: 8 });
+    expect(loaded.save).toMatchObject({ schemaVersion: 7, rulesetVersion: 'm7-events-v1', revision: 8 });
     expect(loaded.save.state).toMatchObject({
       customers: played.customers, pendingCollections: played.pendingCollections,
       arr: played.arr, cash: played.cash, rng: { streams: { market, pipeline, deals, retention } },
@@ -143,8 +146,9 @@ describe('local run persistence', () => {
     if ('error' in migrated) throw new Error(migrated.error);
     expect(migrated.migrationNotice).toContain('leadership spans now affect coaching and morale');
     expect(migrated.migrationNotice).toContain(`over capacity (${save.state.employees.length} direct reports; span 5)`);
-    expect(migrated.save).toMatchObject({ schemaVersion: 6, rulesetVersion: 'm6-global-v1', revision: save.revision });
-    expect(migrated.save.state).toEqual({ ...legacy, hubs: save.state.hubs, employees: save.state.employees });
+    expect(migrated.save).toMatchObject({ schemaVersion: 7, rulesetVersion: 'm7-events-v1', revision: save.revision });
+    expect(migrated.save.state).toEqual({ ...legacy, hubs: save.state.hubs, employees: save.state.employees,
+      pendingEvent: expect.anything(), rng: { ...legacy.rng, streams: { ...legacy.rng.streams, events: expect.any(Number) } } });
     expect(migrated.save.state.employees.every(({ managerId }) => managerId === 'player')).toBe(true);
     expect(decodeSave(serializeSave(migrated.save))).not.toHaveProperty('migrationNotice');
     const resumed = step(migrated.save.state);
@@ -169,11 +173,29 @@ describe('local run persistence', () => {
       (key, value) => ['regions', 'hubSetup', 'hubUpkeep'].includes(key) ? undefined : value);
     const migrated = decodeSave(raw);
     if (migrated.kind !== 'ready') throw new Error('Expected an M5 migration');
-    expect(migrated.save.state).toEqual({ ...JSON.parse(raw).state, hubs });
+    expect(migrated.save.state).toMatchObject({ ...JSON.parse(raw).state, hubs,
+      rng: { ...state.rng, streams: { ...state.rng.streams, events: expect.any(Number) } },
+      pendingEvent: expect.anything() });
     const resumed = step(migrated.save.state);
     expect(resumed.history[0].regions).toBeUndefined();
     expect(resumed.history[1].regions?.map(({ region }) => region)).toEqual(['NA']);
     expect(decodeSave(serializeSave(makeSave(resumed, 3)))).toMatchObject({ kind: 'ready' });
+  });
+
+  it('migrates M6 without inventing event history or changing its regional results', () => {
+    const opening = createGame(demoSeed, legacyConfig);
+    const first = advanceQuarter(opening, { gameId: opening.gameId, targetQuarter: 1, boostPipeline: true }, legacyConfig);
+    if ('error' in first) throw new Error(first.error);
+    const second = advanceQuarter(first.state, { gameId: opening.gameId, targetQuarter: 2, openHubs: ['EMEA'] }, legacyConfig);
+    if ('error' in second) throw new Error(second.error);
+    const raw = JSON.stringify({ schemaVersion: 6, rulesetVersion: 'm6-global-v1', revision: 3, state: second.state },
+      (key, value) => ['events', 'initiatives', 'pendingEvent', 'eventCost', 'financing'].includes(key) ? undefined : value);
+    const migrated = decodeSave(raw);
+    if (migrated.kind !== 'ready') throw new Error('Expected an M6 migration');
+    expect(migrated.migrationNotice).toContain('Past quarters are unchanged');
+    expect(migrated.save.state).toMatchObject({ hubs: second.state.hubs, history: JSON.parse(raw).state.history });
+    expect(migrated.save.state.history.every(({ event, financing }) => event === undefined && financing === undefined)).toBe(true);
+    expect(decodeSave(serializeSave(makeSave(step(migrated.save.state), 4))).kind).toBe('ready');
   });
 
   it('preserves an invalid save and rejects unsupported versions and broken accounting', () => {

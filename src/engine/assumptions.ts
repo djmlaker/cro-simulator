@@ -1,7 +1,7 @@
 const dollars = (amount: number) => amount * 100;
 
 export const assumptions = {
-  version: 'm6-global-v1',
+  version: 'm7-events-v1',
   horizon: 20,
   targetArr: dollars(100_000_000),
   openingArr: dollars(5_000_000),
@@ -34,6 +34,6 @@ export const assumptions = {
   burnTarget: dollars(2_000_000),
 };
 
-export type Assumptions = typeof assumptions;
+export type Assumptions = typeof assumptions & { strategicEvents?: boolean };
 
 export const demoSeed = 2025;

@@ -2,10 +2,12 @@ import { assumptions } from './assumptions';
 import type { Assumptions } from './assumptions';
 import { defaultCompany, salesAssumptions, segments } from './company';
 import type { Company } from './company';
-import { accountsFromCohorts, assignCustomerSuccess, forecastRenewals, resolveRenewals } from './customers';
+import { accountsFromCohorts, assignCustomerSuccess, customerName, forecastRenewals, resolveRenewals } from './customers';
 import type { Customer, Invoice, Renewal } from './customers';
 import { settleQuarter } from './finance';
-import { organization } from './organization';
+import { confidenceOf, resolveEvent, selectEvent } from './events';
+import type { EventChoice, EventOutcome, Initiative, StrategicEvent } from './events';
+import { organization, repairReporting } from './organization';
 import { assignPipeline, coverageRegion, openingRoster, personnelEffects, preparePersonnel, ramp, recruit, territoryRegion, updatePeople, workRegion } from './people';
 import type { Candidate, Employee, PersonnelAction } from './people';
 import { createDraws, createRng } from './rng';
@@ -30,9 +32,10 @@ export interface DealResult extends Opportunity { won: boolean; pricedArr: numbe
 export interface QuarterPlan {
   gameId: string;
   targetQuarter: number;
-  boostPipeline: boolean;
+  boostPipeline?: boolean;
   actions?: PersonnelAction[];
   openHubs?: Region[];
+  eventChoice?: EventChoice;
 }
 
 export interface RegionalResult {
@@ -40,7 +43,7 @@ export interface RegionalResult {
   generated: number; setup: number; upkeep: number; quota: number; technical: number; csm: number;
 }
 
-export interface QuarterResult extends ReturnType<typeof settleQuarter> {
+export interface QuarterResult extends Omit<ReturnType<typeof settleQuarter>, 'eventCost' | 'financing'> {
   quarter: number;
   eligibleDeals: number;
   closedWon: number;
@@ -49,6 +52,9 @@ export interface QuarterResult extends ReturnType<typeof settleQuarter> {
   generated: number;
   generatedEligibleQuarter: number;
   campaignCost: number;
+  eventCost?: number;
+  financing?: number;
+  event?: EventOutcome;
   regions?: RegionalResult[];
   personnel?: {
     headcount: number; hired: string[]; fired: string[]; departures: string[];
@@ -88,9 +94,11 @@ export interface GameState {
   employees: Employee[];
   candidates: Candidate[];
   hubs: Hub[];
+  pendingEvent: StrategicEvent | null;
+  initiatives: Initiative[];
 }
 
-export function createGame(seed: number, config = assumptions, company = defaultCompany, gameId?: string): GameState {
+export function createGame(seed: number, config: Assumptions = assumptions, company = defaultCompany, gameId?: string): GameState {
   let nextId = 1;
   const opportunities = config.openingPipelinePerRep.flatMap((perRep, index) =>
     Array.from({ length: config.reps }, (_, rep) =>
@@ -104,21 +112,25 @@ export function createGame(seed: number, config = assumptions, company = default
       + (index < config.openingArr % config.termQuarters ? 1 : 0),
   }));
   const { state: rng, draw } = createDraws(createRng(seed));
-  return {
+  const state: GameState = {
     gameId: gameId ?? `${config.version}:${rng.masterSeed}`, company, completedQuarter: 0, phase: 'playing',
     arr: config.openingArr, cash: config.openingCash, rng, opportunities,
     customers: accountsFromCohorts(cohorts, config, 'opening'), nextId, lastResult: null,
     lastPlan: null, history: [], pendingCollections: [],
     employees: openingRoster(config), candidates: recruit(1, () => draw('recruiting')), hubs: openingHubs(),
+    pendingEvent: null, initiatives: [],
   };
+  if (config.strategicEvents !== false) state.pendingEvent = selectEvent(state, () => draw('events'));
+  return state;
 }
 
-export function validatePlan(state: GameState, plan: QuarterPlan): string | null {
+export function validatePlan(state: GameState, plan: QuarterPlan, config: Assumptions = assumptions): string | null {
   if (state.phase !== 'playing') return 'This run has ended.';
   if (plan.gameId !== state.gameId || plan.targetQuarter !== state.completedQuarter + 1) {
     return 'This plan does not match the current run and quarter.';
   }
-  if (typeof plan.boostPipeline !== 'boolean') return 'Choose whether to fund the pipeline boost.';
+  if (plan.boostPipeline !== undefined && typeof plan.boostPipeline !== 'boolean') return 'Invalid legacy pipeline boost.';
+  if (config.strategicEvents !== false && plan.boostPipeline) return 'The pipeline boost was retired. Use strategic event responses instead.';
   if (plan.actions !== undefined && !Array.isArray(plan.actions)) return 'Invalid personnel plan.';
   if (plan.openHubs !== undefined && !Array.isArray(plan.openHubs)) return 'Invalid hub plan.';
   return null;
@@ -200,24 +212,54 @@ function regionalSales(state: GameState, employees: Employee[], quarter: number,
     } };
 }
 
-type HubPlan = Exclude<ReturnType<typeof prepareHubs>, { error: string }>;
-
-export function forecast(state: GameState, plan: QuarterPlan, config = assumptions) {
-  if (validatePlan(state, plan)) return null;
-  const hubs = prepareHubs(state.hubs, plan.openHubs ?? [], plan.targetQuarter);
-  if ('error' in hubs) return null;
-  const personnel = preparePersonnel(state.employees, state.candidates, plan.actions ?? [], plan.targetQuarter, hubs.hubs);
-  return 'error' in personnel ? null : project(state, plan, personnel, hubs, config);
+function prepareTurn(state: GameState, plan: QuarterPlan, config: Assumptions) {
+  const error = validatePlan(state, plan, config);
+  if (error) return { error };
+  const quarter = plan.targetQuarter;
+  const hubs = prepareHubs(state.hubs, plan.openHubs ?? [], quarter);
+  if ('error' in hubs) return { error: hubs.error };
+  const event = resolveEvent(state, quarter, plan.eventChoice);
+  if ('error' in event) return { error: event.error! };
+  if (event.escalation !== null && !state.customers.some(({ id, dueQuarter }) => id === event.escalation && dueQuarter !== null)) {
+    return { error: 'The featured account is no longer active.' };
+  }
+  const personnel = preparePersonnel(state.employees, state.candidates, plan.actions ?? [], quarter, hubs.hubs);
+  if ('error' in personnel) return { error: personnel.error };
+  if (event.retain !== null && !personnel.employees.some(({ id }) => id === event.retain)) {
+    return { error: 'The retention bonus cannot be paid to an employee leaving in this plan.' };
+  }
+  const departed = personnel.employees.find(({ id }) => id === event.departure);
+  if (departed) {
+    const repaired = repairReporting(personnel.employees.filter(({ id }) => id !== departed.id));
+    personnel.employees = repaired.employees;
+    personnel.reparented += repaired.reparented;
+  }
+  const team = regionalSales(state, personnel.employees, quarter, hubs.operational, config);
+  const owners = new Map(team.aEs.map((employee) => [employee.id, employee]));
+  const assigned = assignPipeline(state.opportunities, state.employees, personnel.employees);
+  const eligible = assigned.filter((deal) => deal.eligibleQuarter === quarter && owners.has(deal.rep)).sort((a, b) => a.id - b.id);
+  if (event.major !== null && !eligible.some(({ id }) => id === event.major)) {
+    return { error: 'The featured deal needs an eligible owner before you can discount it.' };
+  }
+  const coverage = (account: Customer) => ({ ...team.coverage(account), adoptionBonus: account.id === event.escalation ? 0.12 : 0 });
+  return { hubs, event, personnel, owners, team, assigned, eligible, coverage };
 }
 
-function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnType<typeof preparePersonnel>, { error: string }>, hubs: HubPlan, config: Assumptions) {
+type PreparedTurn = Exclude<ReturnType<typeof prepareTurn>, { error: string }>;
+const dealPrice = (deal: Opportunity, factor: number, major: number | null) =>
+  pricedArr(deal, factor * (deal.id === major ? 0.90 : 1));
+
+export function forecast(state: GameState, plan: QuarterPlan, config: Assumptions = assumptions) {
+  const turn = prepareTurn(state, plan, config);
+  return 'error' in turn ? null : project(state, plan, turn, config);
+}
+
+function project(state: GameState, plan: QuarterPlan, { personnel, hubs, team, owners, eligible, coverage, event }: PreparedTurn, config: Assumptions) {
   const { hubSetup, hubUpkeep } = hubs;
-  const inputs = { ...quarterInputs(state, plan, config), hubSetup, hubUpkeep };
+  const { eventCost, financing } = event;
+  const inputs = { ...quarterInputs(state, plan, config), hubSetup, hubUpkeep, eventCost, financing };
   const { employees, fired, transferred } = personnel;
-  const team = regionalSales(state, employees, plan.targetQuarter, hubs.operational, config);
   const org = organization(employees, plan.targetQuarter);
-  const owners = new Map(team.aEs.map((employee) => [employee.id, employee]));
-  const eligible = assignPipeline(state.opportunities, state.employees, employees).filter((deal) => deal.eligibleQuarter === plan.targetQuarter && owners.has(deal.rep));
   const sales = salesAssumptions(state.company, config);
   const due = invoiceTotal(state.pendingCollections.filter((invoice) => invoice.dueQuarter <= plan.targetQuarter));
   const estimate = (demand: number, winShift: number, churnShift: number) => {
@@ -228,9 +270,10 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
       const owner = owners.get(deal.rep)!;
       const region = coverageRegion(owner);
       const headroom = Math.max(0, regionalTam(region, config) - team.arr[region]);
-      const amount = pricedArr(deal, sales.pricing.factor);
+      const amount = dealPrice(deal, sales.pricing.factor, event.major);
       const probability = amount > headroom ? 0 : winProbability(
-        deal.baseWin ?? sales.openingWin, 1, demand, sales.category.win, config, owner, team.effects[region], org.coachingFor(owner).coaching, winShift,
+        deal.baseWin ?? sales.openingWin, 1, demand, sales.category.win, config, owner, team.effects[region], org.coachingFor(owner).coaching,
+        winShift + event.win + (deal.id === event.major ? 0.12 : 0),
       );
       totalWinProbability += probability;
       const value = amount * probability;
@@ -243,14 +286,14 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
       const region = coverageRegion(owners.get(id)!);
       if (expected[region] > 0) credits.set(id, value * regionalNew[region] / expected[region]);
     }
-    const retention = forecastRenewals(state.customers, plan.targetQuarter, team.coverage, sales.category.adoption, churnShift);
+    const retention = forecastRenewals(state.customers, plan.targetQuarter, coverage, sales.category.adoption, churnShift);
     const { dueArr, expansion, contraction, churn } = retention;
     const collections = due + (sales.pricing.lag === 0 ? newArr + dueArr + expansion - contraction - churn : 0);
     const pay = payroll(employees, fired, credits, config);
     const { endArr, endCash, nrr, netBurn } = settleQuarter({ ...inputs, ...retention, newArr, collections, pay }, config);
     return {
       newArr, endArr, endCash, nrr, netBurn, winProbability: eligible.length ? totalWinProbability / eligible.length : null,
-      generated: team.aEs.reduce((sum, employee) => {
+      generated: event.pipeline * team.aEs.reduce((sum, employee) => {
         const region = coverageRegion(employee);
         return sum + pipelineIntensity(state, plan, demand, config, employee, team.effects[region].pipeline, transferred.has(employee.id), team.arr[region]);
       }, 0),
@@ -259,6 +302,7 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
   const cycles = team.aEs.map((employee) => territorySales(state, config, employee).cycle);
   return {
     campaignCost: inputs.campaignCost,
+    eventCost, financing,
     hubSetup, hubUpkeep,
     regions: hubs.hubs.map(({ region }) => ({ region, quota: team.effects[region].quota, technical: team.effects[region].technical,
       csm: team.effects[region].csm, enablement: team.effects[region].enablement })),
@@ -276,30 +320,25 @@ function project(state: GameState, plan: QuarterPlan, personnel: Exclude<ReturnT
 }
 
 export function advanceQuarter(
-  state: GameState, plan: QuarterPlan, config = assumptions, draws = createDraws(state.rng),
+  state: GameState, plan: QuarterPlan, config: Assumptions = assumptions, draws = createDraws(state.rng),
 ): { state: GameState; result: QuarterResult } | { error: string } {
-  const error = validatePlan(state, plan);
-  if (error) return { error };
+  const turn = prepareTurn(state, plan, config);
+  if ('error' in turn) return { error: turn.error! };
   const { targetQuarter: quarter } = plan;
-  const hubs = prepareHubs(state.hubs, plan.openHubs ?? [], quarter);
-  if ('error' in hubs) return { error: hubs.error };
-  const personnel = preparePersonnel(state.employees, state.candidates, plan.actions ?? [], quarter, hubs.hubs);
-  if ('error' in personnel) return { error: personnel.error };
+  const { personnel, event, hubs, team, owners, assigned, eligible, coverage } = turn;
   const { employees, fired, transferred } = personnel;
-  const team = regionalSales(state, employees, quarter, hubs.operational, config);
   const org = organization(employees, quarter);
-  const owners = new Map(team.aEs.map((employee) => [employee.id, employee]));
   const sales = salesAssumptions(state.company, config);
-  const planForecast = project(state, plan, personnel, hubs, config);
-  const inputs = { ...quarterInputs(state, plan, config), hubSetup: hubs.hubSetup, hubUpkeep: hubs.hubUpkeep };
-  const baselineGenerated = plan.boostPipeline ? project(state, { ...plan, boostPipeline: false }, personnel, hubs, config).base.generated : planForecast.base.generated;
+  const planForecast = project(state, plan, turn, config);
+  const inputs = { ...quarterInputs(state, plan, config), hubSetup: hubs.hubSetup, hubUpkeep: hubs.hubUpkeep,
+    eventCost: event.eventCost, financing: event.financing };
+  const baselinePlan = { gameId: state.gameId, targetQuarter: quarter };
+  const baselineTurn = prepareTurn(state, baselinePlan, config);
+  const baselineGenerated = 'error' in baselineTurn ? planForecast.base.generated : project(state, baselinePlan, baselineTurn, config).base.generated;
   const goals = boardGoals(state.arr, config);
   const { draw, state: rng } = draws;
   const demand = byRegion((region) => hubs.operational.has(region) ? (draw('market') * 2 - 1) * config.demandHalfRange : 0);
   const shocks = new Map(team.aEs.map((employee) => [employee.id, 1 + (draw('market') * 2 - 1) * employee.attributes.variability]));
-  const assigned = assignPipeline(state.opportunities, state.employees, employees);
-  const eligible = assigned.filter((deal) => deal.eligibleQuarter === quarter && owners.has(deal.rep))
-    .sort((a, b) => a.id - b.id);
   const opportunities = assigned.filter((deal) => deal.eligibleQuarter > quarter);
   const generatedEligibleQuarter = planForecast.generatedEligibleQuarter;
   const generatedByQuarter: Record<number, number> = {};
@@ -313,7 +352,7 @@ export function advanceQuarter(
     const region = coverageRegion(employee);
     const target = territorySales(state, config, employee);
     const eligibleQuarter = quarter + target.cycle;
-    const intensity = pipelineIntensity(state, plan, demand[region], config, employee, team.effects[region].pipeline, transferred.has(rep), team.arr[region]);
+    const intensity = event.pipeline * pipelineIntensity(state, plan, demand[region], config, employee, team.effects[region].pipeline, transferred.has(rep), team.arr[region]);
     const floor = Math.floor(intensity);
     const count = floor + Number(draw('pipeline') < intensity - floor);
     for (let index = 0; index < count; index++) {
@@ -336,13 +375,14 @@ export function advanceQuarter(
   const credits = new Map<number, number>();
   let eligibleArr = 0;
   for (const deal of eligible) {
-    const amount = pricedArr(deal, sales.pricing.factor);
+    const amount = dealPrice(deal, sales.pricing.factor, event.major);
     eligibleArr += amount;
     const owner = owners.get(deal.rep)!;
     const region = coverageRegion(owner);
     regionalEligible[region]++;
     const converted = draw('deals') < winProbability(
       deal.baseWin ?? sales.openingWin, shocks.get(deal.rep)!, demand[region], sales.category.win, config, owner, team.effects[region], org.coachingFor(owner).coaching,
+      event.win + (deal.id === event.major ? 0.12 : 0),
     );
     const won = converted && team.arr[region] + regionalNew[region] + amount <= regionalTam(region, config);
     deals.push({ ...deal, ownerName: owner.name, won, pricedArr: amount, ...(region !== 'NA' && { region }) });
@@ -355,7 +395,7 @@ export function advanceQuarter(
   }
 
   const { customers, renewals, ...retention } = resolveRenewals(
-    state.customers, quarter, team.coverage, sales.category.adoption, () => draw('retention'), config,
+    state.customers, quarter, coverage, sales.category.adoption, () => draw('retention'), config,
   );
   const issued = [
     ...newCustomers.map(({ id, arr }) => ({ accountId: id, cents: arr })),
@@ -364,8 +404,8 @@ export function advanceQuarter(
   const openInvoices = [...state.pendingCollections, ...issued];
   const paid = openInvoices.filter((invoice) => invoice.dueQuarter <= quarter);
   const pendingCollections = openInvoices.filter((invoice) => invoice.dueQuarter > quarter);
-  const financials = settleQuarter({ ...inputs, ...retention, newArr, collections: invoiceTotal(paid), pay: payroll(employees, fired, credits, config) }, config);
-  const confidence = clamp((state.lastResult?.review?.confidence ?? 65)
+  const { eventCost, financing, ...financials } = settleQuarter({ ...inputs, ...retention, newArr, collections: invoiceTotal(paid), pay: payroll(employees, fired, credits, config) }, config);
+  const confidence = clamp(confidenceOf(state) + event.board
     + (financials.endArr >= goals.arr ? 4 : -6) + (financials.netBurn <= goals.burn ? 4 : -6)
     + (financials.nrr === null ? 0 : financials.nrr >= 1 ? 3 : financials.nrr < goals.retention ? -3 : 0), 0, 100);
   const quota = team.quota;
@@ -374,7 +414,11 @@ export function advanceQuarter(
     employee.id, (credits.get(employee.id) ?? 0) / (config.annualQuota / 4 * ramp(employee, quarter)),
   ]));
   const regionalAttainment = byRegion((region) => team.effects[region].quota ? regionalNew[region] / team.effects[region].quota : null);
-  const { remaining, departures, reparented } = updatePeople(employees, quarter, attainment, individual, () => draw('people'), regionalAttainment);
+  const { remaining, departures, reparented } = updatePeople(employees, quarter, attainment, individual, () => draw('people'), regionalAttainment, event.retain);
+  const strategic = event.outcome?.event;
+  const targetName = strategic?.kind === 'attrition' ? state.employees.find(({ id }) => id === strategic.subject)?.name
+    : strategic?.kind === 'escalation' ? customerName(strategic.subject)
+    : strategic?.kind === 'major-deal' ? customerName(`deal-${strategic.subject}`) : undefined;
   const closingArr = byRegion((region) => regionalNew[region]);
   for (const account of customers) closingArr[accountRegion(account)] += account.arr;
   const result: QuarterResult = {
@@ -382,6 +426,8 @@ export function advanceQuarter(
     pipelineCoverage: quota ? eligibleArr / quota : null,
     attainment,
     generated, generatedEligibleQuarter, campaignCost: inputs.campaignCost,
+    ...(config.strategicEvents !== false && { financing, eventCost }),
+    ...(event.outcome && { event: { ...event.outcome, ...(targetName && { targetName }) } }),
     regions: hubs.hubs.map(({ region }) => ({
       region, active: hubs.operational.has(region), arr: closingArr[region], newArr: regionalNew[region],
       eligible: regionalEligible[region], generated: regionalGenerated[region], quota: team.effects[region].quota,
@@ -392,7 +438,8 @@ export function advanceQuarter(
     review: { planForecast, baselineGenerated, goals, confidence, deals, renewals, issued, paid },
     personnel: {
       headcount: remaining.length, hired: employees.filter(({ hiredQuarter }) => hiredQuarter === quarter).map(({ name }) => name),
-      fired: fired.map(({ name }) => name), departures: departures.map(({ name }) => name),
+      fired: fired.map(({ name }) => name),
+      departures: [...(event.departure !== null ? state.employees.filter(({ id }) => id === event.departure && !fired.some((employee) => employee.id === id)) : []), ...departures].map(({ name }) => name),
       csm: team.csm, technical: team.technical, generatedByQuarter,
     },
     leadership: {
@@ -405,15 +452,15 @@ export function advanceQuarter(
   const phase: Phase = result.endCash <= 0 ? 'bankrupt'
     : quarter === config.horizon ? (result.endArr >= config.targetArr ? 'won' : 'missed-target')
     : 'playing';
-  return {
-    result,
-    state: {
+  const next: GameState = {
       ...state, rng, opportunities: assignPipeline(opportunities, employees, remaining), customers: [...customers, ...newCustomers],
       employees: remaining, candidates: phase === 'playing' ? recruit(quarter + 1, () => draw('recruiting'), hubs.hubs) : [], hubs: hubs.hubs, nextId, phase, completedQuarter: quarter,
       arr: result.endArr, cash: result.endCash, lastResult: result, lastPlan: plan,
       history: [...state.history, result], pendingCollections,
-    },
+      pendingEvent: null, initiatives: event.initiatives,
   };
+  if (config.strategicEvents !== false) next.pendingEvent = selectEvent(next, () => draw('events'));
+  return { result, state: next };
 }
 
 export type Forecast = NonNullable<ReturnType<typeof forecast>>;

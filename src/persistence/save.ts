@@ -2,6 +2,8 @@ import { assumptions } from '../engine/assumptions';
 import { defaultCompany, isCompany, isRecord, pricingModels } from '../engine/company';
 import { accountsFromCohorts } from '../engine/customers';
 import type { Invoice } from '../engine/customers';
+import { eventCopy, eventId, initiativeFor, isEventKind, offerAmount, selectEvent } from '../engine/events';
+import type { EventOutcome, StrategicEvent } from '../engine/events';
 import type { GameState, QuarterResult } from '../engine/game';
 import { organization, reportingError } from '../engine/organization';
 import { assignedAes, coverageRegion, isCandidate, isEmployee, isPersonnelAction, openingRoster, recruit, workRegion } from '../engine/people';
@@ -11,7 +13,7 @@ import { isRegion, openingHubs, regional } from '../engine/regions';
 import type { Hub } from '../engine/regions';
 
 export const saveKey = 'cro-simulator:save';
-export const schemaVersion = 6;
+export const schemaVersion = 7;
 export const rulesetVersion = assumptions.version;
 const legacyRuleset = 'm1-na-v1';
 const maxBackupSize = 5 * 1024 * 1024;
@@ -38,12 +40,28 @@ const integer = (value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): value 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const signed = (value: unknown): value is number => integer(value, Number.MIN_SAFE_INTEGER);
 const list = (value: unknown): value is unknown[] => Array.isArray(value);
-const cashSources = ['collection', 'base', 'commission', 'support', 'delivery', 'core', 'campaign', 'severance', 'hub-setup', 'hub-upkeep'];
+const operatingSources = ['base', 'commission', 'support', 'delivery', 'core', 'campaign', 'severance', 'hub-setup', 'hub-upkeep', 'event'];
+const cashSources = ['collection', 'financing', ...operatingSources];
 const employeeName = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 100;
 const fraction = (value: unknown) => finite(value) && value >= 0 && value <= 1;
 
 const accountId = (value: unknown): value is string => typeof value === 'string'
   && /^(?:(?:opening|migrated)-[1-9]\d*-[1-9]\d*|deal-[1-9]\d*)$/.test(value) && value.length < 40;
+
+function validEvent(value: unknown, quarter: number): value is StrategicEvent {
+  if (!isRecord(value) || !isEventKind(value.kind) || value.quarter !== quarter) return false;
+  if (value.kind === 'fundraising') return quarter >= 2 && (value.amount === 1_500_000_000 || value.amount === 2_500_000_000);
+  if (value.kind === 'attrition') return integer(value.subject);
+  if (value.kind === 'major-deal') return integer(value.subject, 1);
+  if (value.kind === 'escalation') return accountId(value.subject);
+  return true;
+}
+
+function validOutcome(value: unknown, quarter: number): value is EventOutcome {
+  return isRecord(value) && validEvent(value.event, quarter)
+    && (value.option === 'respond' || value.option === 'decline')
+    && (value.targetName === undefined || employeeName(value.targetName));
+}
 
 function isInvoice(value: unknown): value is Invoice {
   return isRecord(value) && (value.accountId === null || accountId(value.accountId))
@@ -89,7 +107,8 @@ function isQuarterResult(value: unknown): value is QuarterResult {
   const {
     quarter, openingArr, openingCash, endArr, endCash, newArr, growth, newBookings, renewalBookings, bookings,
     collections, netBurn, outflows, nrr, grr, ledger, eligibleDeals, closedWon, pipelineCoverage,
-    attainment, generated, generatedEligibleQuarter, campaignCost, review, personnel, leadership, regions,
+    attainment, generated, generatedEligibleQuarter, campaignCost, review, personnel, leadership, regions, event,
+    eventCost = 0, financing = 0,
   } = value;
   if (!(integer(quarter, 1, assumptions.horizon) && integer(openingArr) && integer(openingCash)
     && integer(endArr) && signed(endCash) && integer(newArr) && finite(growth) && integer(newBookings)
@@ -97,7 +116,11 @@ function isQuarterResult(value: unknown): value is QuarterResult {
     && integer(outflows) && (nrr === null || finite(nrr)) && (grr === null || finite(grr)) && list(ledger)
     && integer(eligibleDeals) && integer(closedWon, 0, eligibleDeals) && (pipelineCoverage === null || finite(pipelineCoverage))
     && (attainment === null || finite(attainment)) && integer(generated) && integer(generatedEligibleQuarter, quarter + 1, quarter + 3)
-    && integer(campaignCost))) return false;
+    && integer(campaignCost) && integer(eventCost) && integer(financing))) return false;
+  if (event !== undefined && !validOutcome(event, quarter)) return false;
+  const response = event && event.option === 'respond' ? event.event : null;
+  if (eventCost !== (response ? eventCopy[response.kind][5] : 0)
+    || financing !== (response?.kind === 'fundraising' ? response.amount : 0)) return false;
   if (personnel !== undefined && !(isRecord(personnel) && integer(personnel.headcount, 0, 705)
     && fraction(personnel.csm) && fraction(personnel.technical)
     && [personnel.hired, personnel.fired, personnel.departures].every((names) => list(names) && names.every(employeeName))
@@ -116,7 +139,7 @@ function isQuarterResult(value: unknown): value is QuarterResult {
     const valid = entry.ledger === 'booking' ? (source === 'new' || source === 'renewal') && cents > 0
       : entry.ledger === 'arr' ? (source === 'new' || (review !== undefined && source === 'expansion')) && cents > 0
         || (review !== undefined && (source === 'contraction' || source === 'churn') && cents < 0)
-      : entry.ledger === 'cash' && cashSources.includes(source) && (source === 'collection' ? cents > 0 : cents < 0);
+      : entry.ledger === 'cash' && cashSources.includes(source) && (source === 'collection' || source === 'financing' ? cents > 0 : cents < 0);
     const key = `${entry.ledger}:${source}`;
     if (!valid || entries.has(key)) return false;
     entries.set(key, cents);
@@ -146,9 +169,10 @@ function isQuarterResult(value: unknown): value is QuarterResult {
   return posted('booking:new') === newBookings && posted('booking:renewal') === renewalBookings
     && bookings === newBookings + renewalBookings && posted('arr:new') === newArr && newArr === newBookings
     && endArr === retained + newArr && newArr <= endArr && posted('cash:collection') === collections
-    && posted('cash:campaign') === -campaignCost && outflows === -cashSources.slice(1)
+    && posted('cash:campaign') === -campaignCost && posted('cash:event') === -eventCost
+    && posted('cash:financing') === financing && outflows === -operatingSources
       .reduce((sum, source) => sum + posted(`cash:${source}`), 0)
-    && netBurn === outflows - collections && endCash === openingCash - netBurn
+    && netBurn === outflows - collections && endCash === openingCash - netBurn + financing
     && nrr === (openingArr > 0 ? retained / openingArr : null)
     && grr === (openingArr > 0 ? (retained - posted('arr:expansion')) / openingArr : null)
     && (review === undefined || validReview(review, quarter, bookings, collections, eligibleDeals, closedWon));
@@ -170,7 +194,7 @@ function isGameState(value: unknown): value is GameState {
   if (!isRecord(value)) return false;
   const {
     gameId, company, phase, completedQuarter, arr, cash, rng, nextId, opportunities,
-    customers, lastResult, lastPlan, history, pendingCollections, employees, candidates, hubs,
+    customers, lastResult, lastPlan, history, pendingCollections, employees, candidates, hubs, pendingEvent, initiatives,
   } = value;
   if (!(typeof gameId === 'string' && gameId.length > 0 && gameId.length <= 128 && isCompany(company)
     && integer(completedQuarter, 0, assumptions.horizon) && integer(arr) && signed(cash)
@@ -179,7 +203,8 @@ function isGameState(value: unknown): value is GameState {
     && Object.keys(createRng(0).streams).every((key) => integer((rng.streams as Record<string, unknown>)[key], 1, 0xffffffff))
     && list(opportunities) && list(customers) && list(history) && invoices(pendingCollections) && validHubs(hubs, completedQuarter)
     && list(employees) && employees.every((employee) => isEmployee(employee, completedQuarter))
-    && list(candidates) && candidates.every((candidate) => isCandidate(candidate, completedQuarter + 1)))) return false;
+    && list(candidates) && candidates.every((candidate) => isCandidate(candidate, completedQuarter + 1))
+    && list(initiatives) && (pendingEvent === null || (phase === 'playing' && validEvent(pendingEvent, completedQuarter + 1))))) return false;
   const expectedPhase = cash <= 0 ? 'bankrupt'
     : completedQuarter < assumptions.horizon ? 'playing' : arr >= assumptions.targetArr ? 'won' : 'missed-target';
   if (phase !== expectedPhase) return false;
@@ -221,10 +246,18 @@ function isGameState(value: unknown): value is GameState {
   }
   if (activeArr !== arr) return false;
   let previous: QuarterResult | undefined;
+  let lastFunded: number | undefined;
+  const expectedInitiatives = [];
   for (const row of history) {
     if (!isQuarterResult(row) || (previous?.review && !row.review) || (previous !== undefined && (row.quarter !== previous.quarter + 1
       || row.openingArr !== previous.endArr || row.openingCash !== previous.endCash))
       || (row.quarter === 1 && (row.openingArr !== assumptions.openingArr || row.openingCash !== assumptions.openingCash))) return false;
+    const strategic = row.event?.event;
+    if (strategic?.kind === 'fundraising'
+      && strategic.amount !== offerAmount(previous?.review?.confidence ?? 65, row.quarter, lastFunded)) return false;
+    if (row.financing) lastFunded = row.quarter;
+    const initiative = strategic && row.event?.option === 'respond' && initiativeFor(strategic.kind, row.quarter);
+    if (initiative && initiative.until > completedQuarter) expectedInitiatives.push(initiative);
     if (row.regions) {
       const committed = hubs.filter(({ region, opensQuarter }) => opensQuarter - regional[region].delay <= row.quarter);
       if (row.regions.length !== committed.length || committed.some(({ region, opensQuarter }) => {
@@ -235,6 +268,14 @@ function isGameState(value: unknown): value is GameState {
     } else if (previous?.regions || hubs.some(({ region, opensQuarter }) => region !== 'NA' && opensQuarter - regional[region].delay <= row.quarter)) return false;
     previous = row;
   }
+  if (!sameResult(initiatives, expectedInitiatives)) return false;
+  if (pendingEvent?.kind === 'fundraising'
+    && pendingEvent.amount !== offerAmount(previous?.review?.confidence ?? 65, completedQuarter + 1, lastFunded)) return false;
+  if (pendingEvent?.kind === 'attrition' && !roster.has(pendingEvent.subject)) return false;
+  if (pendingEvent?.kind === 'major-deal' && !opportunities.some((deal) =>
+    isRecord(deal) && deal.id === pendingEvent.subject && deal.eligibleQuarter === pendingEvent.quarter)) return false;
+  if (pendingEvent?.kind === 'escalation' && !customers.some((account) =>
+    isRecord(account) && account.id === pendingEvent.subject && account.dueQuarter !== null)) return false;
   if (!previous) {
     return completedQuarter === 0 && lastResult === null && lastPlan === null && pendingCollections.length === 0
       && arr === assumptions.openingArr && cash === assumptions.openingCash;
@@ -243,7 +284,11 @@ function isGameState(value: unknown): value is GameState {
     || !isQuarterResult(lastResult) || !sameResult(previous, lastResult)) return false;
   if (previous.personnel && previous.personnel.headcount !== employees.length) return false;
   if (lastPlan !== null && !(isRecord(lastPlan) && lastPlan.gameId === gameId && lastPlan.targetQuarter === completedQuarter
-    && typeof lastPlan.boostPipeline === 'boolean' && lastPlan.boostPipeline === (previous.campaignCost > 0)
+    && (lastPlan.boostPipeline === undefined || typeof lastPlan.boostPipeline === 'boolean')
+    && Boolean(lastPlan.boostPipeline) === (previous.campaignCost > 0)
+    && (lastPlan.eventChoice === undefined || (previous.event !== undefined && isRecord(lastPlan.eventChoice)
+      && lastPlan.eventChoice.eventId === eventId(completedQuarter, previous.event.event.kind)
+      && lastPlan.eventChoice.optionId === previous.event.option))
     && (lastPlan.openHubs === undefined || (list(lastPlan.openHubs)
       && new Set(lastPlan.openHubs).size === lastPlan.openHubs.length && lastPlan.openHubs.every((region) => isRegion(region)
         && hubs.some((hub) => hub.region === region && hub.opensQuarter - regional[region].delay === completedQuarter))))
@@ -318,6 +363,8 @@ export function decodeSave(raw: string): LoadedSave {
   if (!isRecord(value)) return invalid('This save does not contain a valid run.');
   const fromM4 = value.schemaVersion === 4 && value.rulesetVersion === 'm4-na-v1';
   const fromM5 = value.schemaVersion === 5 && value.rulesetVersion === 'm5-na-v1';
+  const fromM6 = value.schemaVersion === 6 && value.rulesetVersion === 'm6-global-v1';
+  const legacy = value.schemaVersion !== schemaVersion;
   let candidate: Record<string, unknown> | null = value;
   if (!Object.hasOwn(value, 'schemaVersion') && typeof value.gameId === 'string' && value.gameId.startsWith(`${legacyRuleset}:`)) {
     candidate = migrateLegacy(value, 0, true);
@@ -330,18 +377,29 @@ export function decodeSave(raw: string): LoadedSave {
   } else if (fromM4 && isRecord(value.state) && list(value.state.employees)) {
     candidate = { ...value, state: { ...value.state, employees: value.state.employees.map((employee) =>
       isRecord(employee) ? { ...employee, managerId: 'player' } : employee) } };
-  } else if (fromM5 && isRecord(value.state)) {
+  } else if ((fromM5 || fromM6) && isRecord(value.state)) {
     candidate = value;
   } else if (value.schemaVersion !== schemaVersion || value.rulesetVersion !== rulesetVersion) {
     return invalid('This save uses an unsupported schema or ruleset.');
   }
-  if (candidate && (fromM4 || fromM5 || value.schemaVersion !== schemaVersion) && isRecord(candidate.state)) {
+  if (candidate && legacy && !fromM6 && isRecord(candidate.state)) {
     candidate = { ...candidate, state: { ...candidate.state, hubs: openingHubs() } };
+  }
+  if (candidate && legacy && isRecord(candidate.state) && isRecord(candidate.state.rng)
+    && isRecord(candidate.state.rng.streams) && integer(candidate.state.rng.masterSeed, 0, 0xffffffff)) {
+    const rng = candidate.state.rng;
+    candidate = { ...candidate, state: { ...candidate.state, pendingEvent: null, initiatives: [],
+      rng: { ...rng, streams: { ...(rng.streams as Record<string, unknown>), events: createRng(candidate.state.rng.masterSeed).streams.events } } } };
   }
   if (!candidate || !integer(candidate.revision, 0, Number.MAX_SAFE_INTEGER - 1) || !isGameState(candidate.state)) {
     return invalid('This save has invalid or inconsistent run data.');
   }
   const { state, revision } = candidate;
+  if (legacy) {
+    const { state: rng, draw } = createDraws(state.rng);
+    state.pendingEvent = selectEvent(state, () => draw('events'));
+    state.rng = rng;
+  }
   if (fromM4) {
     const cro = organization(state.employees, state.completedQuarter + 1).leaders.get('player')!;
     const effect = cro.overload > 0
@@ -352,6 +410,8 @@ export function decodeSave(raw: string): LoadedSave {
   }
   if (fromM5) return { kind: 'ready', raw, save: makeSave(state, revision),
     migrationNotice: 'M5 save upgraded: global expansion is available. Previous quarters have no regional breakdown.' };
+  if (fromM6) return { kind: 'ready', raw, save: makeSave(state, revision),
+    migrationNotice: 'M6 save upgraded: strategic events and financing are available from the next quarter. Past quarters are unchanged.' };
   return { kind: 'ready', raw, save: makeSave(state, revision) };
 }
 

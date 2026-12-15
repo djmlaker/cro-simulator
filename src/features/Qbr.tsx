@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { NativeSelect, Paper, Text, Title } from '@mantine/core';
 import { regions } from '../engine/company';
 import { customerName } from '../engine/customers';
+import { eventCopy } from '../engine/events';
 import { retentionMovements } from '../engine/finance';
 import type { QuarterResult } from '../engine/game';
 import { DealDetail } from './DealDetail';
@@ -14,6 +15,7 @@ const formatEstimate = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1
 export function Qbr({ history }: { history: QuarterResult[] }) {
   const [selected, setSelected] = useState('');
   const result = history.find(({ quarter }) => String(quarter) === selected) ?? history.at(-1);
+  const funding = history.filter(({ financing }) => Boolean(financing));
   return (
     <Paper component="section" withBorder className="surface history" aria-labelledby="qbr-title">
       <Text className="eyebrow">BOARD REVIEW</Text>
@@ -22,14 +24,16 @@ export function Qbr({ history }: { history: QuarterResult[] }) {
         <NativeSelect label="Review quarter" value={selected} onChange={(event) => setSelected(event.currentTarget.value)}
           data={[{ value: '', label: `Latest · ${period(history.at(-1)!.quarter)}` },
             ...history.slice(0, -1).reverse().map(({ quarter }) => ({ value: String(quarter), label: period(quarter) }))]} />
-        <Review result={result} />
+        <Review result={result} openingConfidence={history.find(({ quarter }) => quarter === result.quarter - 1)?.review?.confidence ?? 65} />
+        {funding.length > 0 && <Text size="sm" mt="sm">Financing history: {funding.map(({ quarter, financing }) =>
+          `${period(quarter)} · ${dollars(financing!)}`).join('; ')}.</Text>}
       </> : <Text size="sm" c="var(--muted)">Close the first quarter to review actuals, the committed forecast, and board targets.</Text>}
     </Paper>
   );
 }
 
-function Review({ result }: { result: QuarterResult }) {
-  const { review, quarter, ledger } = result;
+function Review({ result, openingConfidence }: { result: QuarterResult; openingConfidence: number }) {
+  const { review, quarter, ledger, event, financing, eventCost } = result;
   const { expansion, contraction, churn } = retentionMovements(ledger);
   const setup = result.regions?.reduce((sum, row) => sum + row.setup, 0) ?? 0;
   const upkeep = result.regions?.reduce((sum, row) => sum + row.upkeep, 0) ?? 0;
@@ -37,8 +41,10 @@ function Review({ result }: { result: QuarterResult }) {
     ['Opening ARR', result.openingArr], ['New ARR', result.newArr], ['Expansion', review ? expansion : null],
     ['Contraction', review ? -contraction : null], ['Churn', review ? -churn : null], ['Closing ARR', result.endArr],
     ['Opening cash', result.openingCash], ['Invoice collections', result.collections],
-    ['Operating outflows', -(result.outflows - setup - upkeep)],
+    ['Operating outflows', -(result.outflows - setup - upkeep - (eventCost ?? 0))],
     ...(result.regions ? [['Hub setup', -setup], ['Hub upkeep', -upkeep]] as [string, number][] : []),
+    ...(eventCost ? [['Strategic event cost', -eventCost]] as [string, number][] : []),
+    ...(financing !== undefined ? [['Financing cash', financing]] as [string, number][] : []),
     ['Closing cash', result.endCash],
   ];
   return <>
@@ -49,14 +55,21 @@ function Review({ result }: { result: QuarterResult }) {
         {' '}Signed bookings were {dollars(result.bookings)}; cash collected from due invoices was {dollars(result.collections)}.
       </Text>
       <Text size="sm">
-        {result.campaignCost > 0
+        {event ? `${eventCopy[event.event.kind][0]}: ${eventCopy[event.event.kind][event.option === 'respond' ? 1 : 2]}${event.targetName ? ` · ${event.targetName}` : ''}. ${eventCopy[event.event.kind][event.option === 'respond' ? 3 : 4]}`
+          : result.campaignCost > 0
           ? `Pipeline boost cost ${dollars(result.campaignCost)} this quarter. The committed forecast estimated ${formatEstimate.format(review.planForecast.base.generated - review.baselineGenerated)} additional future opportunities versus no spend; it did not change this quarter’s win odds.`
-          : 'You did not fund the pipeline boost, so no campaign cost or pipeline uplift was applied.'}
+          : ''}
         {' '}The team generated {result.generated} opportunities
         {result.personnel && result.generated > 0
           ? `: ${Object.entries(result.personnel.generatedByQuarter).map(([turn, count]) => `${count} for ${period(Number(turn))}`).join(', ')}.`
           : result.generated > 0 ? ` for ${period(result.generatedEligibleQuarter)}.` : '.'}
       </Text>
+      {financing !== undefined && <Text size="sm" mt="sm">
+        Board response: confidence moved from {openingConfidence}/100 to {review.confidence}/100.
+        {' '}ARR target {result.endArr >= review.goals.arr ? 'met (+4)' : 'missed (−6)'}; burn target {result.netBurn <= review.goals.burn ? 'met (+4)' : 'missed (−6)'}.
+        {result.nrr !== null && (result.nrr >= 1 ? ' NRR earned +3.' : result.nrr < review.goals.retention ? ' NRR cost 3 points.' : '')}
+        {event?.event.kind === 'board' && (event.option === 'respond' ? ' Austerity added 5 points.' : ' Declining austerity cost 5 points.')}
+      </Text>}
       <div className="table-scroll" tabIndex={0} role="region" aria-label="Forecast and board scorecard">
         <table className="comparison scorecard">
           <caption>{period(quarter)} scorecard · Board confidence {review.confidence}/100</caption>
