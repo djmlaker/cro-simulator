@@ -66,7 +66,7 @@ it('requires explicit responses before recording any event or applying refusal e
     expect(state).toEqual(snapshot);
     expect(close(state).result.event?.option).toBe('decline');
   }
-}
+});
 
 it('charges competition once and applies win probability for exactly two turns', () => {
   const state = withEvent(createGame(demoSeed), { quarter: 1, kind: 'competition' });
