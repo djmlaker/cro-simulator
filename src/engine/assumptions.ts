@@ -1,7 +1,7 @@
 const dollars = (amount: number) => amount * 100;
 
 export const assumptions = {
-  version: 'm1-na-v1',
+  version: 'm3-na-v1',
   horizon: 20,
   targetArr: dollars(100_000_000),
   openingArr: dollars(5_000_000),
@@ -31,6 +31,7 @@ export const assumptions = {
   deliveryRate: 0.15,
   coreCost: dollars(2_000_000),
   growthTarget: 0.10,
+  burnTarget: dollars(2_000_000),
 };
 
 export type Assumptions = typeof assumptions;

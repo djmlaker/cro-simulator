@@ -1,13 +1,14 @@
 import { assumptions } from './assumptions';
 import type { GameState } from './game';
+import { retentionMovements } from './finance';
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 
 export function dashboardHistory(state: GameState, config = assumptions) {
   const opening = {
     quarter: 0, arr: config.openingArr, cash: config.openingCash,
-    growth: null, growthYear: null, newBookings: null, expansion: null, churn: null,
-    nrr: null, burn: null, runway: null, coverage: null, attainment: null,
+    growth: null, growthYear: null, newBookings: null, expansion: null, contraction: null, churn: null,
+    nrr: null, grr: null, burn: null, runway: null, coverage: null, attainment: null,
     headcount: config.headcount, valuation: config.openingArr * 5,
   };
   return [opening, ...state.history.map((result, index) => {
@@ -20,9 +21,9 @@ export function dashboardHistory(state: GameState, config = assumptions) {
     const projectedAnnual = quarter < 4 ? (endArr / opening.arr) ** (4 / quarter) - 1 : growthYear;
     const recent = state.history.slice(Math.max(0, index - 3), index + 1);
     const first = recent[0];
-    const hasTrailingHistory = recent.length === Math.min(quarter, 4) && first.quarter === Math.max(1, quarter - 3);
-    const annualizedNrr = hasTrailingHistory && recent.every((period) => period.nrr !== null)
-      ? recent.reduce((product, period) => product * (period.nrr ?? 1), 1) ** (4 / recent.length)
+    const retention = recent.flatMap((period) => period.nrr !== null ? [period.nrr] : []);
+    const annualizedNrr = retention.length
+      ? retention.reduce((product, nrr) => product * nrr, 1) ** (4 / retention.length)
       : 1;
     const change = endArr - first.openingArr;
     const burnMultiple = change > 0
@@ -34,7 +35,8 @@ export function dashboardHistory(state: GameState, config = assumptions) {
       + 2 * (clamp(annualizedNrr, 0.5, 1.5) - 1) - 0.75 * clamp(burnMultiple, 0, 4), 2, 15);
     return {
       quarter, arr: endArr, cash: endCash, growth: result.growth, growthYear,
-      newBookings, expansion: null, churn: null, nrr: result.nrr, burn: netBurn,
+      newBookings, ...(result.review ? retentionMovements(result.ledger) : { expansion: null, contraction: null, churn: null }),
+      nrr: result.review ? result.nrr : null, grr: result.review ? result.grr : null, burn: netBurn,
       runway: netBurn > 0 ? Math.max(0, endCash) / netBurn : null,
       coverage: pipelineCoverage, attainment, headcount: config.headcount, valuation: Math.round(endArr * multiple),
     };

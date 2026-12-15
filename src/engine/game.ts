@@ -2,13 +2,15 @@ import { assumptions } from './assumptions';
 import type { Assumptions } from './assumptions';
 import { defaultCompany, salesAssumptions } from './company';
 import type { Company } from './company';
+import { accountsFromCohorts, forecastRenewals, resolveRenewals } from './customers';
+import type { Customer, Invoice, Renewal } from './customers';
 import { settleQuarter } from './finance';
 import { createDraws, createRng } from './rng';
 import type { RngState } from './rng';
 
 export type Phase = 'playing' | 'won' | 'missed-target' | 'bankrupt';
 
-interface Opportunity {
+export interface Opportunity {
   id: number;
   rep: number;
   eligibleQuarter: number;
@@ -16,12 +18,7 @@ interface Opportunity {
   baseWin?: number;
 }
 
-interface Cohort {
-  dueQuarter: number;
-  arr: number;
-}
-
-interface PendingCollection { dueQuarter: number; cents: number }
+export interface DealResult extends Opportunity { won: boolean; pricedArr: number }
 
 export interface QuarterPlan {
   gameId: string;
@@ -38,6 +35,16 @@ export interface QuarterResult extends ReturnType<typeof settleQuarter> {
   generated: number;
   generatedEligibleQuarter: number;
   campaignCost: number;
+  review?: {
+    planForecast: Forecast;
+    baselineGenerated: number;
+    goals: { arr: number; burn: number; retention: number };
+    confidence: number;
+    renewals: Renewal[];
+    deals: DealResult[];
+    issued: Invoice[];
+    paid: Invoice[];
+  };
 }
 
 export interface GameState {
@@ -49,12 +56,12 @@ export interface GameState {
   cash: number;
   rng: RngState;
   opportunities: Opportunity[];
-  cohorts: Cohort[];
+  customers: Customer[];
   nextId: number;
   lastResult: QuarterResult | null;
   lastPlan: QuarterPlan | null;
   history: QuarterResult[];
-  pendingCollections: PendingCollection[];
+  pendingCollections: Invoice[];
 }
 
 export function createGame(seed: number, config = assumptions, company = defaultCompany, gameId?: string): GameState {
@@ -73,7 +80,8 @@ export function createGame(seed: number, config = assumptions, company = default
   const rng = createRng(seed);
   return {
     gameId: gameId ?? `${config.version}:${rng.masterSeed}`, company, completedQuarter: 0, phase: 'playing',
-    arr: config.openingArr, cash: config.openingCash, rng, opportunities, cohorts, nextId, lastResult: null,
+    arr: config.openingArr, cash: config.openingCash, rng, opportunities,
+    customers: accountsFromCohorts(cohorts, config, 'opening'), nextId, lastResult: null,
     lastPlan: null, history: [], pendingCollections: [],
   };
 }
@@ -91,15 +99,9 @@ const pricedArr = (deal: Opportunity, factor: number) => Math.round(deal.estimat
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 function quarterInputs(state: GameState, plan: QuarterPlan, config: Assumptions) {
-  const quarter = plan.targetQuarter;
   return {
     openingArr: state.arr,
     openingCash: state.cash,
-    dueArr: state.cohorts.filter((cohort) => cohort.dueQuarter === quarter)
-      .reduce((sum, cohort) => sum + cohort.arr, 0),
-    expansion: 0,
-    contraction: 0,
-    churn: 0,
     campaignCost: plan.boostPipeline ? config.campaignCost : 0,
   };
 }
@@ -116,26 +118,29 @@ function winProbability(baseWin: number, repShock: number, demand: number, bonus
   return clamp(baseWin * repShock + config.demandWinCoefficient * demand + bonus, 0.05, 0.80);
 }
 
-function collectionsDue(state: GameState, quarter: number) {
-  return state.pendingCollections.filter((entry) => entry.dueQuarter === quarter)
-    .reduce((sum, entry) => sum + entry.cents, 0);
+export function boardGoals(arr: number, config = assumptions) {
+  return { arr: Math.ceil(arr * (100 + config.growthTarget * 100) / 100), burn: config.burnTarget, retention: 0.97 };
 }
+
+const invoiceTotal = (invoices: Invoice[]) => invoices.reduce((sum, invoice) => sum + invoice.cents, 0);
 
 export function forecast(state: GameState, plan: QuarterPlan, config = assumptions) {
   if (validatePlan(state, plan)) return null;
   const inputs = quarterInputs(state, plan, config);
   const eligible = state.opportunities.filter((deal) => deal.eligibleQuarter === plan.targetQuarter);
   const sales = salesAssumptions(state.company, config);
-  const due = collectionsDue(state, plan.targetQuarter);
-  const estimate = (demand: number, winShift: number) => {
+  const due = invoiceTotal(state.pendingCollections.filter((invoice) => invoice.dueQuarter <= plan.targetQuarter));
+  const estimate = (demand: number, winShift: number, churnShift: number) => {
     const expected = eligible.reduce((sum, deal) => sum + pricedArr(deal, sales.pricing.factor) * clamp(
       winProbability(deal.baseWin ?? sales.openingWin, 1, demand, sales.category.win, config) + winShift, 0.05, 0.80,
     ), 0);
     const newArr = Math.min(Math.round(expected), Math.max(0, config.tamArr - state.arr));
-    const collections = due + (sales.pricing.lag === 0 ? newArr + inputs.dueArr : 0);
+    const retention = forecastRenewals(state.customers, plan.targetQuarter, state.arr, sales.category.adoption, churnShift, config);
+    const { dueArr, expansion, contraction, churn } = retention;
+    const collections = due + (sales.pricing.lag === 0 ? newArr + dueArr + expansion - contraction - churn : 0);
+    const { endArr, endCash, nrr, netBurn } = settleQuarter({ ...inputs, ...retention, newArr, collections }, config);
     return {
-      newArr,
-      endCash: settleQuarter({ ...inputs, newArr, collections }, config).endCash,
+      newArr, endArr, endCash, nrr, netBurn,
       generated: config.reps * pipelineIntensity(state, plan, demand, config),
     };
   };
@@ -143,20 +148,24 @@ export function forecast(state: GameState, plan: QuarterPlan, config = assumptio
     campaignCost: inputs.campaignCost,
     eligibleDeals: eligible.length,
     generatedEligibleQuarter: plan.targetQuarter + sales.cycle,
-    low: estimate(-config.demandHalfRange, -0.05),
-    base: estimate(0, 0),
-    high: estimate(config.demandHalfRange, 0.05),
+    low: estimate(-config.demandHalfRange, -0.05, 0.03),
+    base: estimate(0, 0, 0),
+    high: estimate(config.demandHalfRange, 0.05, -0.03),
   };
 }
 
 export function advanceQuarter(
-  state: GameState, plan: QuarterPlan, config = assumptions,
+  state: GameState, plan: QuarterPlan, config = assumptions, draws = createDraws(state.rng),
 ): { state: GameState; result: QuarterResult } | { error: string } {
   const error = validatePlan(state, plan);
   if (error) return { error };
   const { targetQuarter: quarter } = plan;
   const sales = salesAssumptions(state.company, config);
-  const { draw, state: rng } = createDraws(state.rng);
+  const planForecast = forecast(state, plan, config)!;
+  const inputs = quarterInputs(state, plan, config);
+  const baselineGenerated = config.reps * pipelineIntensity(state, { ...plan, boostPipeline: false }, 0, config);
+  const goals = boardGoals(state.arr, config);
+  const { draw, state: rng } = draws;
   const demand = (draw('market') * 2 - 1) * config.demandHalfRange;
   const shocks = Array.from({ length: config.reps }, () =>
     1 + (draw('market') * 2 - 1) * config.repVariability,
@@ -183,38 +192,44 @@ export function advanceQuarter(
   }
 
   let newArr = 0;
-  let closedWon = 0;
+  const newCustomers: Customer[] = [];
+  const deals: DealResult[] = [];
   let eligibleArr = 0;
   for (const deal of eligible) {
     const amount = pricedArr(deal, sales.pricing.factor);
     eligibleArr += amount;
-    const won = draw('deals') < winProbability(
+    const converted = draw('deals') < winProbability(
       deal.baseWin ?? sales.openingWin, shocks[deal.rep], demand, sales.category.win, config,
     );
-    if (won && state.arr + newArr + amount <= config.tamArr) {
+    const won = converted && state.arr + newArr + amount <= config.tamArr;
+    deals.push({ ...deal, won, pricedArr: amount });
+    if (won) {
       newArr += amount;
-      closedWon++;
+      newCustomers.push({ id: `deal-${deal.id}`, arr: amount, adoption: 0.65, dueQuarter: quarter + config.termQuarters });
     }
   }
 
-  const inputs = quarterInputs(state, plan, config);
-  const bookings = newArr + inputs.dueArr;
-  const pendingCollections = state.pendingCollections.filter((entry) => entry.dueQuarter > quarter);
-  if (sales.pricing.lag > 0 && bookings > 0) {
-    pendingCollections.push({ dueQuarter: quarter + sales.pricing.lag, cents: bookings });
-  }
-  const collections = collectionsDue(state, quarter) + (sales.pricing.lag === 0 ? bookings : 0);
-  const financials = settleQuarter({ ...inputs, newArr, collections }, config);
-  const cohorts = state.cohorts.filter((cohort) => cohort.dueQuarter > quarter);
-  if (inputs.dueArr + newArr > 0) {
-    cohorts.push({ dueQuarter: quarter + config.termQuarters, arr: inputs.dueArr + newArr });
-  }
+  const { customers, renewals, ...retention } = resolveRenewals(
+    state.customers, quarter, state.arr, sales.category.adoption, () => draw('retention'), config,
+  );
+  const issued = [
+    ...newCustomers.map(({ id, arr }) => ({ accountId: id, cents: arr })),
+    ...renewals.filter(({ afterArr }) => afterArr > 0).map(({ accountId, afterArr }) => ({ accountId, cents: afterArr })),
+  ].map((invoice) => ({ ...invoice, signedQuarter: quarter, dueQuarter: quarter + sales.pricing.lag }));
+  const openInvoices = [...state.pendingCollections, ...issued];
+  const paid = openInvoices.filter((invoice) => invoice.dueQuarter <= quarter);
+  const pendingCollections = openInvoices.filter((invoice) => invoice.dueQuarter > quarter);
+  const financials = settleQuarter({ ...inputs, ...retention, newArr, collections: invoiceTotal(paid) }, config);
+  const confidence = clamp((state.lastResult?.review?.confidence ?? 65)
+    + (financials.endArr >= goals.arr ? 4 : -6) + (financials.netBurn <= goals.burn ? 4 : -6)
+    + (financials.nrr === null ? 0 : financials.nrr >= 1 ? 3 : financials.nrr < goals.retention ? -3 : 0), 0, 100);
   const quota = config.annualQuota / 4 * config.reps;
   const result: QuarterResult = {
-    ...financials, quarter, eligibleDeals: eligible.length, closedWon,
+    ...financials, quarter, eligibleDeals: eligible.length, closedWon: newCustomers.length,
     pipelineCoverage: eligibleArr / quota,
     attainment: newArr / quota,
     generated, generatedEligibleQuarter, campaignCost: inputs.campaignCost,
+    review: { planForecast, baselineGenerated, goals, confidence, deals, renewals, issued, paid },
   };
   const phase: Phase = result.endCash <= 0 ? 'bankrupt'
     : quarter === config.horizon ? (result.endArr >= config.targetArr ? 'won' : 'missed-target')
@@ -222,7 +237,7 @@ export function advanceQuarter(
   return {
     result,
     state: {
-      ...state, rng, opportunities, cohorts, nextId, phase, completedQuarter: quarter,
+      ...state, rng, opportunities, customers: [...customers, ...newCustomers], nextId, phase, completedQuarter: quarter,
       arr: result.endArr, cash: result.endCash, lastResult: result, lastPlan: plan,
       history: [...state.history, result], pendingCollections,
     },

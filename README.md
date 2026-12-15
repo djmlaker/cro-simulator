@@ -2,9 +2,9 @@
 
 A browser strategy game about running the revenue organization of a venture-backed AI software company. Grow from $5M to $100M ARR over five years without running out of cash.
 
-**Status: M2 — Setup, dashboard and saves.** Name your company, choose an AI category, pricing and sales focus, and play a 20-quarter run from the fixed North American opening. The dashboard compares results over time; your current run saves to this browser. Export a JSON backup or import it into another browser.
+**Status: M3 — Customers, retention and QBR.** Name your company, choose an AI category, pricing and sales focus, and play a 20-quarter run from the fixed North American opening. Inspect named customers and deals, track adoption and annual renewals, and review ARR and cash bridges alongside the committed forecast and board targets.
 
-The run still uses flat renewals; customer adoption, expansion and churn arrive in M3. Foreign hubs are not available yet, so choosing EMEA or APAC reduces the initial North American pipeline fit. A migrated M1 state retains its latest available result, but earlier quarter-by-quarter history cannot be recovered.
+Your run saves to this browser; export a JSON backup to move it. Older saves preserve available financial history and outstanding collections, but their named accounts are reconstructed from renewal totals. Foreign hubs are not available yet, so choosing EMEA or APAC reduces the initial North American pipeline fit.
 
 ## Run locally
 
@@ -25,7 +25,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright saves desktop/mobile screenshots and an M2 browser recording under `test-results/`.
+Playwright saves desktop/mobile screenshots and browser recordings under `test-results/`.
 
 ## Approved plan
 

@@ -5,6 +5,11 @@ export type LedgerEntry =
   | { ledger: 'arr'; source: 'new' | 'expansion' | 'contraction' | 'churn'; cents: number }
   | { ledger: 'cash'; source: 'collection' | 'base' | 'commission' | 'support' | 'delivery' | 'core' | 'campaign'; cents: number };
 
+export function retentionMovements(ledger: LedgerEntry[]) {
+  const movement = (source: string) => ledger.find((entry) => entry.ledger === 'arr' && entry.source === source)?.cents ?? 0;
+  return { expansion: movement('expansion'), contraction: Math.abs(movement('contraction')), churn: Math.abs(movement('churn')) };
+}
+
 interface QuarterInput {
   openingArr: number;
   openingCash: number;

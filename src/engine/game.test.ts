@@ -92,7 +92,7 @@ describe('seeded quarter loop', () => {
       expect(advanceQuarter(state, planFor(state), config)).toHaveProperty('error');
       return state;
     };
-    expect(run({ ...assumptions, openingArr: assumptions.targetArr }).phase).toBe('won');
+    expect(run({ ...assumptions, targetArr: 1 }).phase).toBe('won');
     expect(run(assumptions).phase).toBe('missed-target');
   });
 
@@ -108,22 +108,21 @@ describe('seeded quarter loop', () => {
 });
 
 describe('ledger separation', () => {
-  it('reconciles every quarter and bills each flat cohort on its renewal turn', () => {
+  it('reconciles every quarter and bills each returning account on its renewal turn', () => {
     let state = createGame(demoSeed);
-    const newArr: number[] = [];
     for (let quarter = 1; quarter <= 8; quarter++) {
       const next = step(state);
       const { result } = next;
       const sum = (ledger: 'arr' | 'booking' | 'cash') =>
         result.ledger.filter((entry) => entry.ledger === ledger).reduce((total, entry) => total + entry.cents, 0);
-      expect(result.renewalBookings).toBe(125_000_000 + (newArr[quarter - 5] ?? 0));
-      expect(result.endArr).toBe(state.arr + result.newArr);
+      expect(result.review?.renewals.map(({ accountId }) => accountId))
+        .toEqual(state.customers.filter(({ dueQuarter }) => dueQuarter === quarter).map(({ id }) => id));
+      expect(result.renewalBookings).toBe(result.review!.renewals.reduce((total, renewal) => total + renewal.afterArr, 0));
       expect(result.endArr).toBe(state.arr + sum('arr'));
       expect(result.endCash).toBe(state.cash + sum('cash'));
       expect(result.bookings).toBe(sum('booking'));
       expect(result.collections).toBe(result.newBookings + result.renewalBookings);
-      expect(next.state.cohorts.reduce((sum, cohort) => sum + cohort.arr, 0)).toBe(result.endArr);
-      newArr.push(result.newArr);
+      expect(next.state.customers.reduce((sum, customer) => sum + customer.arr, 0)).toBe(result.endArr);
       state = next.state;
     }
   });

@@ -16,14 +16,16 @@ const kpis = [
   { key: 'headcount', name: 'Sales organization', short: 'Headcount', format: text, detail: '3 AEs · 1 SE · 1 CSM' },
   { key: 'growth', name: 'ARR growth (QoQ)', short: 'ARR growth', format: percent, detail: 'Versus previous quarter' },
   { key: 'newBookings', name: 'New bookings', short: 'New bookings', format: dollars, detail: 'New-logo contracts signed' },
-  { key: 'nrr', name: 'Net revenue retention', short: 'NRR', format: percent, detail: 'Quarterly · flat renewals in M2' },
+  { key: 'nrr', name: 'Net revenue retention', short: 'NRR', format: percent, detail: 'Quarterly · opening customers only' },
+  { key: 'grr', name: 'Gross revenue retention', short: 'GRR', format: percent, detail: 'Quarterly · excludes expansion' },
   { key: 'burn', name: 'Net burn', short: 'Net burn', format: dollars, detail: 'Negative means cash generation' },
   { key: 'runway', name: 'Cash runway', short: 'Runway', format: runway, detail: 'At latest quarterly burn' },
   { key: 'valuation', name: 'Estimated valuation', short: 'Valuation', format: dollars, detail: 'Indicative enterprise value' },
   { key: 'coverage', name: 'Pipeline coverage', short: 'Pipeline coverage', format: multiple, detail: 'Eligible pipeline ÷ quota' },
   { key: 'attainment', name: 'Quota attainment', short: 'Quota attainment', format: percent, detail: 'New ARR ÷ AE quota' },
-  { key: 'expansion', name: 'Expansion', short: 'Expansion', format: dollars, detail: 'Customer expansion arrives in M3' },
-  { key: 'churn', name: 'Churn', short: 'Churn', format: dollars, detail: 'Customer churn arrives in M3' },
+  { key: 'expansion', name: 'Expansion', short: 'Expansion', format: dollars, detail: 'ARR added on renewal' },
+  { key: 'contraction', name: 'Contraction', short: 'Contraction', format: dollars, detail: 'ARR lost to downsells' },
+  { key: 'churn', name: 'Churn', short: 'Churn', format: dollars, detail: 'ARR lost to non-renewals' },
 ] as const;
 type Kpi = typeof kpis[number];
 
