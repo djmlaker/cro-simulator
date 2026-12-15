@@ -12,7 +12,7 @@ import { prepareHubs } from '../engine/regions';
 import { dollars, percent, period } from './format';
 
 export function Organization({ game, plan, blocked, onActions }: {
-  game: GameState; plan: QuarterPlan; blocked: boolean; onActions: (actions: PersonnelAction[]) => void;
+  game: GameState; plan: QuarterPlan; blocked: boolean; onActions: (actions: PersonnelAction[]) => string | null;
 }) {
   const [selectedId, select] = useState<number | null>(null);
   const [message, setMessage] = useState('');
@@ -42,9 +42,7 @@ export function Organization({ game, plan, blocked, onActions }: {
     if (error) { setMessage(error); return; }
     const next: PersonnelAction[] = [...actions.filter((action) => !(action.kind === 'report' && action.id === employee.id)),
       { kind: 'report', id: employee.id, managerId }];
-    const validation = preparePersonnel(game.employees, game.candidates, next, quarter, hubs);
-    if ('error' in validation) setMessage(validation.error);
-    else { setMessage(''); onActions(next); }
+    setMessage(onActions(next) ?? '');
   }
 
   function renderReports(managerId: ManagerId) {

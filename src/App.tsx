@@ -7,8 +7,9 @@ import { dashboardHistory } from './engine/dashboard';
 import { advanceQuarter, boardGoals, createGame, forecast } from './engine/game';
 import type { Forecast, Phase, QuarterResult } from './engine/game';
 import type { PersonnelAction } from './engine/people';
-import { territoryRegion } from './engine/people';
+import { preparePersonnel, territoryRegion } from './engine/people';
 import type { Region } from './engine/regions';
+import { prepareHubs } from './engine/regions';
 import { Customers } from './features/Customers';
 import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
 import { Expansion } from './features/Expansion';
@@ -151,16 +152,32 @@ export function App() {
     return action.kind === 'report' && action.managerId === employeeId;
   }
 
-  function updateActions(next: PersonnelAction[]) {
-    if (departing === null) {
-      setActions(next);
-      return;
-    }
+  function updateActions(next: PersonnelAction[]): string | null {
+    if (!game) return null;
     const updatedReports = new Set(next.filter((action) => action.kind === 'report').map(({ id }) => id));
-    setActions((queued) => [
-      ...queued.filter((action) => next.includes(action) || (reportsToDeparting(action, departing) && !updatedReports.has(action.id))),
-      ...next.filter((action) => !queued.includes(action)),
+    const unavailable = new Set([
+      ...actions.filter((action) => action.kind === 'hire' && !next.includes(action)).map(({ id }) => id),
+      ...next.filter((action) => action.kind === 'fire').map(({ id }) => id),
     ]);
+    const draft = [
+      ...actions.filter((action) => next.includes(action) || (reportsToDeparting(action, departing) && !updatedReports.has(action.id))),
+      ...next.filter((action) => !actions.includes(action)),
+    ].filter((action) => action.kind !== 'report' || (!unavailable.has(action.id)
+      && (action.managerId === 'player' || !unavailable.has(action.managerId))));
+
+    const expansion = prepareHubs(game.hubs, openHubs, quarter);
+    const hubs = 'error' in expansion ? game.hubs : expansion.hubs;
+    const validate = (queued: PersonnelAction[]) => preparePersonnel(game.employees, game.candidates, queued, quarter, hubs);
+    const canceledPromotion = actions.some((action) => action.kind === 'promote' && !next.includes(action));
+    const queued: PersonnelAction[] = [];
+    for (const action of draft) {
+      if (canceledPromotion && action.kind === 'report' && 'error' in validate([...queued, action])) continue;
+      queued.push(action);
+    }
+    const result = validate(actionsForDeparture(queued, departing));
+    if ('error' in result) return result.error;
+    setActions(queued);
+    return null;
   }
 
   function persist(next: SaveEnvelope) {

@@ -74,6 +74,100 @@ test('pauses reporting to a departing manager, restores it on retention, and let
   await advance.click();
   await expect(page.getByText(`Voluntary departures: ${leader.name}.`, { exact: false })).toBeVisible();
 });
+test('canceling hires removes both visible and paused reporting dependencies', async ({ page }) => {
+  const state = createGame(2025);
+  const leader = state.employees.find(({ role }) => role === 'SE')!;
+  leader.role = 'FrontlineManager';
+  const newRep = state.candidates.find(({ role }) => role === 'AE')!;
+  const newManager = state.candidates.find(({ role }) => role === 'FrontlineManager')!;
+  const rep = state.employees[0];
+  state.pendingEvent = { kind: 'attrition', quarter: 1, subject: leader.id };
+  await page.addInitScript(({ key, raw }) => localStorage.setItem(key, raw),
+    { key: saveKey, raw: serializeSave(makeSave(state, 1)) });
+  await page.goto('/');
+  for (const candidate of [newRep, newManager]) {
+    await page.getByLabel('Inspect candidate').selectOption(String(candidate.id));
+    await page.getByRole('button', { name: 'Queue hire' }).click();
+  }
+  for (const [employee, manager] of [[newRep, leader], [rep, newManager]]) {
+    await page.getByRole('button', { name: `Edit reporting for ${employee.name}` }).click();
+    await page.getByLabel(`Reports to · ${employee.name}`).selectOption(String(manager.id));
+    await page.getByRole('button', { name: 'Queue reporting change' }).click();
+  }
+  const editFor = (name: string) => page.getByRole('button', { name: `Remove change reporting for ${name}` });
+  await expect(editFor(newRep.name)).toBeVisible();
+  await expect(editFor(rep.name)).toBeVisible();
+  await page.getByRole('radio', { name: 'Accept departure' }).check();
+  for (const candidate of [newRep, newManager]) {
+    await page.getByRole('button', { name: `Remove hire for ${candidate.name}` }).click();
+    await expect(page.getByRole('button', { name: `Edit reporting for ${candidate.name}` })).toHaveCount(0);
+  }
+  await page.getByRole('radio', { name: /Pay retention bonus/ }).check();
+  await expect(editFor(newRep.name)).toHaveCount(0);
+  await expect(editFor(rep.name)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Advance quarter' })).toBeEnabled();
+});
+
+test('dismissing either employee clears paused reporting without restoring stale edits', async ({ page }) => {
+  const state = createGame(2025);
+  const leader = state.employees.find(({ role }) => role === 'SE')!;
+  leader.role = 'FrontlineManager';
+  const reps = state.employees.filter(({ role }) => role === 'AE').slice(0, 2);
+  state.pendingEvent = { kind: 'attrition', quarter: 1, subject: leader.id };
+  await page.addInitScript(({ key, raw }) => localStorage.setItem(key, raw),
+    { key: saveKey, raw: serializeSave(makeSave(state, 1)) });
+  await page.goto('/');
+  const editFor = (name: string) => page.getByRole('button', { name: `Remove change reporting for ${name}` });
+  for (const rep of reps) {
+    await page.getByRole('button', { name: `Edit reporting for ${rep.name}` }).click();
+    await page.getByLabel(`Reports to · ${rep.name}`).selectOption(String(leader.id));
+    await page.getByRole('button', { name: 'Queue reporting change' }).click();
+    await expect(editFor(rep.name)).toBeVisible();
+  }
+  const depart = page.getByRole('radio', { name: 'Accept departure' });
+  const retain = page.getByRole('radio', { name: /Pay retention bonus/ });
+  const dismiss = async (employee: typeof leader) => {
+    await page.getByLabel('Inspect employee').selectOption(String(employee.id));
+    await page.getByLabel('Personnel action').selectOption('fire');
+    await page.getByRole('button', { name: 'Queue dismissal' }).click();
+  };
+  await depart.check();
+  await dismiss(reps[0]);
+  await retain.check();
+  await expect(editFor(reps[0].name)).toHaveCount(0);
+  await expect(editFor(reps[1].name)).toBeVisible();
+  await depart.check();
+  await dismiss(leader);
+  await expect(retain).toBeDisabled();
+  await page.getByRole('button', { name: `Remove fire for ${leader.name}` }).click();
+  await retain.check();
+  await expect(editFor(reps[1].name)).toHaveCount(0);
+});
+
+test('canceling a promotion clears a paused edit that depends on the promoted role', async ({ page }) => {
+  const state = createGame(2025);
+  const leader = state.employees.find(({ role }) => role === 'SE')!;
+  leader.role = 'RegionalVP';
+  const rep = state.employees[0];
+  state.pendingEvent = { kind: 'attrition', quarter: 1, subject: leader.id };
+  await page.addInitScript(({ key, raw }) => localStorage.setItem(key, raw),
+    { key: saveKey, raw: serializeSave(makeSave(state, 1)) });
+  await page.goto('/');
+  await page.getByLabel('Inspect employee').selectOption(String(rep.id));
+  await page.getByLabel('Personnel action').selectOption('promote');
+  await page.getByRole('button', { name: 'Queue promotion' }).click();
+  await page.getByRole('button', { name: `Edit reporting for ${rep.name}` }).click();
+  await page.getByLabel(`Reports to · ${rep.name}`).selectOption(String(leader.id));
+  await page.getByRole('button', { name: 'Queue reporting change' }).click();
+  const edit = page.getByRole('button', { name: `Remove change reporting for ${rep.name}` });
+  await expect(edit).toBeVisible();
+  await page.getByRole('radio', { name: 'Accept departure' }).check();
+  await page.getByRole('button', { name: `Remove promote for ${rep.name}` }).click();
+  await page.getByRole('radio', { name: /Pay retention bonus/ }).check();
+  await expect(edit).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Advance quarter' })).toBeEnabled();
+});
+
 test('compares direct and delegated spans with the keyboard and commits the reporting tree', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/');
