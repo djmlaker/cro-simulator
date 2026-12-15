@@ -12,6 +12,7 @@ import { DashboardHistory, DashboardMetrics } from './features/Dashboard';
 import { dollars, percent } from './features/format';
 import { Qbr } from './features/Qbr';
 import { Personnel } from './features/Personnel';
+import { Organization } from './features/Organization';
 import { Setup } from './features/Setup';
 import { commitSave, loadSave, makeSave, readSaveBackup, serializeSave } from './persistence/save';
 import type { LoadedSave, SaveEnvelope } from './persistence/save';
@@ -98,6 +99,7 @@ export function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const imported = useRef(0);
   const save = loaded.kind === 'ready' ? loaded.save : null;
+  const saveNotice = notice || (loaded.kind === 'ready' ? loaded.migrationNotice : undefined);
   const game = save?.state;
   const quarter = (game?.completedQuarter ?? 0) + 1;
   const plan = game ? { gameId: game.gameId, targetQuarter: quarter, boostPipeline: boost, actions } : null;
@@ -144,7 +146,9 @@ export function App() {
       return;
     }
     if (loaded.raw !== null && !window.confirm('Replace the current browser save with the imported run?')) return;
-    if (persist(makeSave(incoming.save.state, (save?.revision ?? 0) + 1))) setNotice('Run imported.');
+    if (persist(makeSave(incoming.save.state, (save?.revision ?? 0) + 1))) {
+      setNotice(incoming.migrationNotice ? `Run imported. ${incoming.migrationNotice}` : 'Run imported.');
+    }
   }
 
   return (
@@ -176,7 +180,7 @@ export function App() {
           </Alert>
         ) : null}
         {error && <Alert className="save-message" role="alert" color="red">{error}</Alert>}
-        {notice && <Text className="save-message" role="status" c="teal.3">{notice}</Text>}
+        {saveNotice && <Text className="save-message" role="status" c="teal.3">{saveNotice}</Text>}
         {pending && (
           <Alert className="save-message" color="orange" title="Changes not saved">
             <Text size="sm">{pending.message}</Text>
@@ -226,7 +230,7 @@ export function App() {
                   />
                 </div>
                 <ForecastComparison baseline={baseline} paid={paid} boost={boost} />
-                <Text size="sm" mb="sm"><a href="#personnel-title">Recruiting and personnel</a> · {actions.length} queued</Text>
+                <Text size="sm" mb="sm"><a href="#personnel-title">Recruiting and personnel</a> · <a href="#org-title">Organization and leadership</a> · {actions.length} queued</Text>
                 <Button color="teal" disabled={!!pending} onClick={advance}>Advance quarter</Button>
               </>
             ) : game.phase !== 'playing' && <Text className="outcome" role="status">{outcomes[game.phase]}</Text>}
@@ -240,6 +244,7 @@ export function App() {
         </section>
         <Personnel key={`${game.gameId}:${quarter}`} game={game} actions={actions}
           projection={(boost ? paid : baseline) ?? null} onActions={setActions} blocked={!!pending} />
+        <Organization key={`${game.gameId}:${quarter}:org`} game={game} plan={plan!} blocked={!!pending} onActions={setActions} />
         <div className="workspace-grid review-grid" key={game.gameId}>
           <Customers game={game} />
           <Qbr history={game.history} />

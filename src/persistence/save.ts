@@ -3,12 +3,13 @@ import { defaultCompany, isCompany, isRecord, pricingModels } from '../engine/co
 import { accountsFromCohorts } from '../engine/customers';
 import type { Invoice } from '../engine/customers';
 import type { GameState, QuarterResult } from '../engine/game';
+import { organization, reportingError } from '../engine/organization';
 import { assignedAes, isCandidate, isEmployee, isPersonnelAction, openingRoster, recruit } from '../engine/people';
 import { createDraws, createRng } from '../engine/rng';
 import type { RngState } from '../engine/rng';
 
 export const saveKey = 'cro-simulator:save';
-export const schemaVersion = 4;
+export const schemaVersion = 5;
 export const rulesetVersion = assumptions.version;
 const legacyRuleset = 'm1-na-v1';
 const maxBackupSize = 5 * 1024 * 1024;
@@ -26,7 +27,7 @@ interface StoragePort {
 }
 
 export type LoadedSave = { kind: 'empty'; raw: null }
-  | { kind: 'ready'; raw: string; save: SaveEnvelope }
+  | { kind: 'ready'; raw: string; save: SaveEnvelope; migrationNotice?: string }
   | { kind: 'invalid'; raw: string; message: string }
   | { kind: 'unavailable'; raw: null; message: string };
 
@@ -85,7 +86,7 @@ function isQuarterResult(value: unknown): value is QuarterResult {
   const {
     quarter, openingArr, openingCash, endArr, endCash, newArr, growth, newBookings, renewalBookings, bookings,
     collections, netBurn, outflows, nrr, grr, ledger, eligibleDeals, closedWon, pipelineCoverage,
-    attainment, generated, generatedEligibleQuarter, campaignCost, review, personnel,
+    attainment, generated, generatedEligibleQuarter, campaignCost, review, personnel, leadership,
   } = value;
   if (!(integer(quarter, 1, assumptions.horizon) && integer(openingArr) && integer(openingCash)
     && integer(endArr) && signed(endCash) && integer(newArr) && finite(growth) && integer(newBookings)
@@ -101,6 +102,10 @@ function isQuarterResult(value: unknown): value is QuarterResult {
     && Object.entries(personnel.generatedByQuarter).every(([period, count]) => /^\d+$/.test(period)
       && integer(Number(period), quarter + 1, quarter + 3) && integer(count, 1))
     && Object.values(personnel.generatedByQuarter).reduce<number>((sum, count) => sum + Number(count), 0) === generated)) return false;
+  if (leadership !== undefined && !(isRecord(leadership)
+    && integer(leadership.croReports) && integer(leadership.overloadedLeaders)
+    && (leadership.aeCoaching === null || fraction(leadership.aeCoaching))
+    && fraction(leadership.enablement) && integer(leadership.reparented))) return false;
   const entries = new Map<string, number>();
   for (const entry of ledger) {
     if (!isRecord(entry) || !signed(entry.cents) || entry.cents === 0 || typeof entry.source !== 'string') return false;
@@ -145,6 +150,8 @@ function isGameState(value: unknown): value is GameState {
   if (phase !== expectedPhase) return false;
   const personIds = [...employees, ...candidates].map(({ id }) => id);
   if (new Set(personIds).size !== personIds.length || (phase === 'playing' ? candidates.length !== 15 : candidates.length !== 0)) return false;
+  const roster = new Map(employees.map((employee) => [employee.id, employee]));
+  if (employees.some((employee) => reportingError(employee, employee.managerId, roster))) return false;
   const sellers = new Set(assignedAes(employees).map(({ id }) => id));
   const ids = new Set<number>();
   for (const opportunity of opportunities) {
@@ -251,6 +258,7 @@ export function decodeSave(raw: string): LoadedSave {
     return invalid('This save is not valid JSON.');
   }
   if (!isRecord(value)) return invalid('This save does not contain a valid run.');
+  const fromM4 = value.schemaVersion === 4 && value.rulesetVersion === 'm4-na-v1';
   let candidate: Record<string, unknown> | null = value;
   if (!Object.hasOwn(value, 'schemaVersion') && typeof value.gameId === 'string' && value.gameId.startsWith(`${legacyRuleset}:`)) {
     candidate = migrateLegacy(value, 0, true);
@@ -260,13 +268,25 @@ export function decodeSave(raw: string): LoadedSave {
     candidate = migrateLegacy(value.state, value.revision, value.schemaVersion === 1);
   } else if (value.schemaVersion === 3 && value.rulesetVersion === 'm3-na-v1' && isRecord(value.state)) {
     candidate = { ...value, state: withOpeningPersonnel(value.state) };
+  } else if (fromM4 && isRecord(value.state) && list(value.state.employees)) {
+    candidate = { ...value, state: { ...value.state, employees: value.state.employees.map((employee) =>
+      isRecord(employee) ? { ...employee, managerId: 'player' } : employee) } };
   } else if (value.schemaVersion !== schemaVersion || value.rulesetVersion !== rulesetVersion) {
     return invalid('This save uses an unsupported schema or ruleset.');
   }
   if (!candidate || !integer(candidate.revision, 0, Number.MAX_SAFE_INTEGER - 1) || !isGameState(candidate.state)) {
     return invalid('This save has invalid or inconsistent run data.');
   }
-  return { kind: 'ready', raw, save: makeSave(candidate.state, candidate.revision) };
+  const { state, revision } = candidate;
+  if (fromM4) {
+    const cro = organization(state.employees, state.completedQuarter + 1).leaders.get('player')!;
+    const effect = cro.overload > 0
+      ? ` The CRO is over capacity (${cro.children.length} direct reports; span ${cro.span}). This reduces coaching and morale for direct reports and can lower deal win odds. Review reporting assignments in Organization and leadership.`
+      : '';
+    return { kind: 'ready', raw, save: makeSave(state, revision),
+      migrationNotice: `M4 save upgraded: leadership spans now affect coaching and morale. All employees initially report to the CRO.${effect}` };
+  }
+  return { kind: 'ready', raw, save: makeSave(state, revision) };
 }
 
 export function loadSave(storage: StoragePort): LoadedSave {
@@ -282,7 +302,7 @@ export function serializeSave(save: SaveEnvelope): string {
   return JSON.stringify(save);
 }
 
-export async function readSaveBackup(file: Pick<Blob, 'size' | 'text'>): Promise<{ save: SaveEnvelope } | { error: string }> {
+export async function readSaveBackup(file: Pick<Blob, 'size' | 'text'>): Promise<{ save: SaveEnvelope; migrationNotice?: string } | { error: string }> {
   if (file.size > maxBackupSize) return { error: 'The save file is larger than 5 MiB.' };
   let raw: string;
   try {
@@ -291,7 +311,7 @@ export async function readSaveBackup(file: Pick<Blob, 'size' | 'text'>): Promise
     return { error: 'Could not read that file.' };
   }
   const incoming = decodeSave(raw);
-  return incoming.kind === 'ready' ? { save: incoming.save }
+  return incoming.kind === 'ready' ? { save: incoming.save, migrationNotice: incoming.migrationNotice }
     : { error: incoming.kind === 'invalid' ? incoming.message : 'Could not load that save.' };
 }
 

@@ -15,9 +15,10 @@ export function legacyFixture(quarter: number, pricing = defaultCompany.pricing)
   }
   const { customers, history, pendingCollections, lastResult, rng, employees, candidates, ...rest } = state;
   if (!employees.length || !candidates.length) throw new Error('Expected an active run with an opening team');
-  const flatHistory = history.map(({ review, personnel, ...result }) => {
+  const flatHistory = history.map(({ review, personnel, leadership, ...result }) => {
     if (!review) throw new Error('Expected a resolved turn');
     if (!personnel) throw new Error('Expected a personnel result');
+    if (!leadership) throw new Error('Expected a leadership result');
     return result;
   });
   const cohorts = new Map<number, number>();

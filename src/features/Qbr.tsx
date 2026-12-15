@@ -73,6 +73,13 @@ function Review({ result }: { result: QuarterResult }) {
       {result.personnel.departures.length > 0 && ` Voluntary departures: ${result.personnel.departures.join(', ')}.`}
       {' '}Quarter coverage: customer success {percent(result.personnel.csm)} · technical {percent(result.personnel.technical)}.
     </Text>}
+    {result.leadership && <Text size="sm" mt="sm">
+      Leadership: {result.leadership.croReports} / 5 CRO direct reports · {result.leadership.overloadedLeaders} leaders over capacity ·
+      {' '}AE coaching {retention(result.leadership.aeCoaching)} · enablement {percent(result.leadership.enablement)}.
+      {' '}{result.leadership.overloadedLeaders ? 'Overloaded spans reduced coaching and morale for affected reports.' : 'No leaders exceeded their span during the quarter.'}
+      {result.leadership.reparented > 0 && ` Reporting repair moved ${result.leadership.reparented} reports to the CRO after leadership changes.`}
+      {result.personnel && result.personnel.technical < 1 && ' Technical coverage fell short of the sales team’s needs.'}
+    </Text>}
     <div className="table-scroll" tabIndex={0} role="region" aria-label="ARR and cash bridges">
       <table className="comparison">
         <caption>{period(quarter)} ARR and cash bridges</caption>

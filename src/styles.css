@@ -120,6 +120,17 @@ body {
 .staffing-actions { padding-inline-start: 1.2rem; }
 .staffing-actions li { margin-block: .4rem; }
 #staffing-title + dl { margin-block: 1rem; }
+.org-section { margin-block: 1.5rem; }
+.org-section .workspace-grid { align-items: start; }
+.org-section h3 { margin-bottom: .65rem; }
+.org-branches { list-style: none; padding-inline-start: .65rem; margin: .4rem 0 .4rem .35rem; border-inline-start: 1px solid var(--border); }
+.org-branches li { margin-block: .35rem; }
+.org-node { padding: .5rem .65rem; border: 1px solid var(--border); border-radius: .5rem; overflow-wrap: anywhere; }
+.org-node button { margin-block: .25rem; }
+.org-editor { margin-top: .75rem; }
+.org-forecast { width: 100%; border-collapse: collapse; text-align: end; margin-block: .75rem; }
+.org-forecast :is(th, td) { padding: .45rem .25rem; border-bottom: 1px solid var(--border); }
+.org-forecast th:first-child { text-align: start; }
 .timelines { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .timeline { min-width: 0; background: #111a1d; border: 1px solid var(--border); border-radius: .6rem; padding: .75rem; }
 .timeline h3 { font-size: .95rem; margin-bottom: .3rem; }
